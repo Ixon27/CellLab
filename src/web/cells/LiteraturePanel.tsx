@@ -210,7 +210,6 @@ export function LiteraturePanel({ line, onProfileCreated }: { line: CellLineDto;
       <section className="space-y-3">
         <h2 className="font-semibold">③ 배양 조건 추출</h2>
         <AiUsageNotice
-          profile="quick"
           requests={selected.length + (providerUrl.trim() || providerText.trim() ? 1 : 0)}
           detail="선택한 자료의 원문 근거만 사용하며 결과를 직접 확인해야 합니다."
         />

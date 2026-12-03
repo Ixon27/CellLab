@@ -7,13 +7,13 @@ export function engineLabel(e?: string | null): string {
 export const EFFORT_LABELS: Record<string, string> = {
   '': 'CLI 기본값 (수준 알 수 없음)',
   auto: 'CLI 기본값 (수준 알 수 없음)',
-  minimal: 'minimal',
-  low: 'low',
-  medium: 'medium',
-  high: 'high',
-  xhigh: 'xhigh',
-  max: 'max',
-  ultra: 'ultra',
+  minimal: '최소',
+  low: '낮음',
+  medium: '보통',
+  high: '높음',
+  xhigh: '매우 높음',
+  max: '최대',
+  ultra: '울트라',
 };
 
 export const effortLabel = (v: string): string => EFFORT_LABELS[v] ?? v;

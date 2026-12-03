@@ -37,6 +37,7 @@ export function refreshCatalog(): Promise<void> {
 /** Re-discover after any request that began before a provider changed. */
 export async function refreshCatalogAfterProviderChange(): Promise<void> {
   if (inFlight) await inFlight;
+  if (!listeners.size) { requested = false; return; }
   await refreshCatalog();
 }
 
@@ -48,10 +49,10 @@ const subscribe = (l: () => void) => {
 };
 const snapshot = () => state;
 
-export function useModelCatalog(): CatalogState & { refresh(): Promise<void> } {
+export function useModelCatalog(refreshOnMount = false): CatalogState & { refresh(): Promise<void> } {
   const s = useSyncExternalStore(subscribe, snapshot);
   useEffect(() => {
-    if (!requested) void refreshCatalog();
-  }, []);
+    if (refreshOnMount || !requested) void refreshCatalog();
+  }, [refreshOnMount]);
   return { ...s, refresh: refreshCatalog };
 }

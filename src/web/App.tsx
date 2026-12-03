@@ -94,7 +94,7 @@ function Header({ onToggleSidebar }: { onToggleSidebar(): void }) {
         <ChevronRight size={12} className="text-fg-dim" aria-hidden />
         <span className="text-[12px]">{section}</span>
         <div className="flex-1" />
-        <AiPicker />
+        <AiPicker onOpenSettings={() => setSettingsOpen(true)} />
         <ThemeToggle />
         <button
           className={iconBtnCls}

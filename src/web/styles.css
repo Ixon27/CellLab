@@ -3,8 +3,8 @@
 @import './workbench.css' layer(components);
 
 /* Semantic experiment/reading status colors, separate from the reference materials. */
-:root {color-scheme:light;--pr-success:#2d8f64;--pr-success-soft:#2d8f641a;--pr-warning:#8a6410;--pr-warning-soft:#a97a141a;--pr-danger:#be5966;--pr-danger-soft:#be59661a;--pr-effort:#a8812f;--pr-effort-max:#ed682c;--pr-scrim:#0c101c29;}
-:root[data-theme='dark'] {color-scheme:dark;--pr-success:#8fd3a8;--pr-success-soft:#8fd3a81a;--pr-warning:#e0a21a;--pr-warning-soft:#e0a21a1a;--pr-danger:#ec9ca0;--pr-danger-soft:#ec9ca01a;--pr-effort:#d8c090;--pr-effort-max:#ff843f;--pr-scrim:#0c101c60;}
+:root {color-scheme:light;--pr-success:#2d8f64;--pr-success-soft:#2d8f641a;--pr-warning:#8a6410;--pr-warning-soft:#a97a141a;--pr-danger:#be5966;--pr-danger-soft:#be59661a;--pr-scrim:#0c101c29;}
+:root[data-theme='dark'] {color-scheme:dark;--pr-success:#8fd3a8;--pr-success-soft:#8fd3a81a;--pr-warning:#e0a21a;--pr-warning-soft:#e0a21a1a;--pr-danger:#ec9ca0;--pr-danger-soft:#ec9ca01a;--pr-scrim:#0c101c60;}
 
 @theme inline {
   --color-canvas: var(--pr-canvas);
@@ -29,7 +29,6 @@
   --color-warning-soft: var(--pr-warning-soft);
   --color-danger: var(--pr-danger);
   --color-danger-soft: var(--pr-danger-soft);
-  --color-effort: var(--pr-effort);
   --color-scrim: var(--pr-scrim);
   --shadow-pop: var(--pr-shadow-pop);
   --shadow-card: var(--pr-shadow-card);
@@ -312,20 +311,6 @@ html[data-desktop='darwin'] .figure-fullscreen {
   from {
     opacity: 0;
   }
-}
-
-/* Accordion */
-.pr-accordion {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 220ms var(--ease-out);
-}
-.pr-accordion[data-open] {
-  grid-template-rows: 1fr;
-}
-.pr-accordion > * {
-  overflow: hidden;
-  min-height: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

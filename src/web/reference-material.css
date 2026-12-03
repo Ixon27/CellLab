@@ -130,6 +130,11 @@ html[data-desktop='darwin'] .ghost-titlebar-side {
   background: #ffffff0b;
   box-shadow: var(--pr-shadow-card);
 }
+/* Keep underlying row text and action buttons out of the model list. */
+.cell-model-menu {
+  background: rgb(from var(--pr-raised) r g b / 1);
+}
+
 .pr-dialog,
 .pr-pop {
   backdrop-filter: blur(26px) saturate(190%);
