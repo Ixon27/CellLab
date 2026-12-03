@@ -4,13 +4,14 @@ import type { Edge, Node, NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { FlaskConical, Plus, TestTube } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CellLineDetailDto, CellLineDto, CellLineLogDto, LogDto, LotDto } from '../../shared/cell-line';
+import type { CellLineDetailDto, CellLineLogDto, LogDto, LotDto } from '../../shared/cell-line';
 import { splitConditionSnapshot } from '../../shared/culture-plan';
 import type { LineageGraph, LineageNode } from '../../shared/lineage';
 import { LEFTOVER_LABELS, PLATE_STATUS_LABELS, RECOVERY_LABELS, type PlateStatus } from '../../shared/culture-operations';
 import { formatCount } from '../../shared/cell-count';
-import { api } from '../api';
 import { inputCls, smallBtnCls } from '../components/Dialog';
+import { LoadError } from '../components/Workbench';
+import { useApiResource } from '../state/useApiResource';
 import { useResolvedTheme } from '../state/theme';
 import { CULTURE_STATUS_LABELS, NodeDrawer } from './NodeDrawer';
 import { ReceiveCultureDialog, ReceiveLotDialog, ThawDialog } from './dialogs/CultureDialogs';
@@ -28,6 +29,8 @@ type FlowEdge = Edge<{ logId: string | null }>;
 const NODE_SIZE = { lineage: { width: 180, height: 82 }, plate: { width: 128, height: 40 } } as const;
 /** Fitting never shrinks nodes below this, so their text stays readable; a wider graph pans instead. */
 const MIN_FIT_ZOOM = 0.8;
+const emptyGraph: LineageGraph = { nodes: [], edges: [] };
+const emptyLogs: CellLineLogDto[] = [];
 function StockCard({ data, selected }: NodeProps<StockNode>) {
   const n = data.work;
   return (
@@ -113,11 +116,11 @@ function JournalNote({ log }: { log: LogDto }) {
   );
 }
 interface Props {
-  line: CellLineDto;
+  detail: CellLineDetailDto;
   focusNodeId: string | null;
-  onSelectNode(id: string | null): void;
+  focusPlateNo?: number;
+  onSelectNode(id: string | null, plate?: number): void;
   onChanged(): void;
-  externalRevision?: number;
 }
 export function LineageView(props: Props) {
   return (
@@ -126,7 +129,13 @@ export function LineageView(props: Props) {
     </ReactFlowProvider>
   );
 }
-function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevision = 0 }: Props) {
+function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChanged }: Props) {
+  const { line, lots, cultures, profiles } = detail;
+  const path = `/api/cell-lines/${line.id}`;
+  const { data: graphData, error: graphError, loading: graphLoading, reload: reloadGraph } = useApiResource<LineageGraph>(`${path}/lineage`);
+  const { data: logsData, error: logsError, loading: logsLoading, reload: reloadLogs } = useApiResource<CellLineLogDto[]>(`${path}/logs`);
+  const graph = graphData ?? emptyGraph;
+  const logs = logsData ?? emptyLogs;
   const { fitView, getViewport, setViewport, getNodesBounds, getNodes } = useReactFlow();
   /** Fit the graph; when it is too wide to fit at a readable zoom, start from its left end (the stock it grew from). */
   const fitGraph = useCallback(async () => {
@@ -136,67 +145,33 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
   }, [fitView, getViewport, setViewport, getNodesBounds, getNodes]);
   const theme = useResolvedTheme();
   const container = useRef<HTMLDivElement>(null);
-  const [graph, setGraph] = useState<LineageGraph>({ nodes: [], edges: [] });
-  const [detail, setDetail] = useState<CellLineDetailDto | null>(null);
-  const [logs, setLogs] = useState<CellLineLogDto[]>([]);
+  const selected =
+    focusNodeId ?? cultures.find((c) => c.status === 'active')?.id ?? cultures[0]?.id ?? lots[0]?.id ?? null;
+  const lot = lots.find((l) => l.id === selected);
+  const culture = cultures.find((c) => c.id === selected);
+  const selectedPlate = focusNodeId && culture?.status === 'active' && focusPlateNo !== undefined
+    && culture.plates.some((p) => p.no === focusPlateNo && p.status === 'active')
+    ? focusPlateNo : undefined;
+  const initialFocus = useRef(focusNodeId);
+  const selectedDetails = useRef<HTMLDivElement>(null);
   const [hideEnded, setHideEnded] = useState(false);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const [plateSelection, setPlateSelection] = useState<{ cultureId: string; no: number } | null>(null);
+  const [expanded, setExpanded] = useState(() => new Set(selectedPlate !== undefined && selected ? [selected] : []));
   const [filterCulture, setFilterCulture] = useState('');
   const [filterType, setFilterType] = useState('');
   const [dialog, setDialog] = useState<'lot' | 'culture' | null>(null);
   const [editingOperation, setEditingOperation] = useState<string | null>(null);
   const [thaw, setThaw] = useState<LotDto | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const request = useRef(0);
-  const load = useCallback(async () => {
-    const version = ++request.current;
-    try {
-      const [g, d, l] = await Promise.all([
-        api<LineageGraph>(`/api/cell-lines/${line.id}/lineage`),
-        api<CellLineDetailDto>(`/api/cell-lines/${line.id}`),
-        api<CellLineLogDto[]>(`/api/cell-lines/${line.id}/logs`),
-      ]);
-      if (version !== request.current) return;
-      setGraph(g);
-      setDetail(d);
-      setLogs(l);
-      setError(null);
-    } catch (e) {
-      if (version === request.current) setError((e as Error).message);
-    } finally {
-      if (version === request.current) setLoading(false);
+  useEffect(() => {
+    if (initialFocus.current !== null && initialFocus.current === selected) {
+      selectedDetails.current?.scrollIntoView({ block: 'nearest' });
     }
-  }, [line.id]);
-  useEffect(() => {
-    setLoading(true);
-    setDetail(null);
-    setLogs([]);
-    setGraph({ nodes: [], edges: [] });
-    void load();
-    return () => {
-      ++request.current;
-    };
-  }, [load]);
-  useEffect(() => {
-    if (externalRevision > 0) void load();
-  }, [externalRevision, load]);
-  const selected =
-    focusNodeId ?? detail?.cultures.find((c) => c.status === 'active')?.id ?? detail?.cultures[0]?.id ?? detail?.lots[0]?.id ?? null;
-  const lot = detail?.lots.find((l) => l.id === selected);
-  const culture = detail?.cultures.find((c) => c.id === selected);
-  const selectedPlate = culture?.status === 'active' && plateSelection?.cultureId === culture.id
-    && culture.plates.some((p) => p.no === plateSelection.no && p.status === 'active')
-    ? plateSelection.no : undefined;
-  const selectNode = (id: string | null) => {
-    setPlateSelection(null);
-    onSelectNode(id);
-  };
+    initialFocus.current = null;
+  }, [selected]);
+  const selectNode = (id: string | null) => onSelectNode(id || null);
   const visible = useMemo(() => graph.nodes.filter((n) => !hideEnded || n.kind === 'lot' || n.status === 'active'), [graph, hideEnded]);
   const multiPlate = useMemo(
-    () => new Map((detail?.cultures ?? []).filter((c) => c.plates.length > 1).map((c) => [c.id, c.plates])),
-    [detail],
+    () => new Map(cultures.filter((c) => c.plates.length > 1).map((c) => [c.id, c.plates])),
+    [cultures],
   );
   // Expanded cultures show each vessel; operation edges then leave from the vessels actually used.
   const { plateNodes, flowEdges, plateLinks } = useMemo(() => {
@@ -244,12 +219,12 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
   const nodes = useMemo<FlowNode[]>(
     () => [
       ...visible.map((work): StockNode => {
-        const lot = detail?.lots.find((l) => l.id === work.id);
-        const culture = detail?.cultures.find((c) => c.id === work.id);
+        const lot = lots.find((l) => l.id === work.id);
+        const culture = cultures.find((c) => c.id === work.id);
         return {
           id: work.id,
           type: 'lineage',
-          selected: selected === work.id && selectedPlate === undefined,
+          selected: selected === work.id && (selectedPlate === undefined || !multiPlate.has(work.id) || !expanded.has(work.id)),
           position: positions.get(work.id)!,
           data: {
             work,
@@ -272,7 +247,7 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
         }),
       ),
     ],
-    [visible, plateNodes, detail, selected, selectedPlate, positions, multiPlate, expanded, toggle],
+    [visible, plateNodes, lots, cultures, selected, selectedPlate, positions, multiPlate, expanded, toggle],
   );
   const edges = useMemo<FlowEdge[]>(
     () => [
@@ -311,33 +286,28 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
     };
   }, [topology, fitGraph]);
   const changed = () => {
-    void load();
+    reloadGraph();
+    reloadLogs();
     onChanged();
   };
   // A deleted node (undone thaw/passage/freeze) falls back to the default selection.
   useEffect(() => {
-    if (focusNodeId && detail && !detail.lots.some((l) => l.id === focusNodeId) && !detail.cultures.some((c) => c.id === focusNodeId)) onSelectNode(null);
-  }, [focusNodeId, detail, onSelectNode]);
-  const dialogProps = { line, profiles: detail?.profiles ?? [], onClose: () => setDialog(null), onSaved: changed };
-  const ws: LineageWorkspace = { line, profiles: detail?.profiles ?? [], cultures: detail?.cultures ?? [], lots: detail?.lots ?? [], logs };
+    if (focusNodeId && !lot && !culture) onSelectNode(null);
+  }, [focusNodeId, lot, culture, onSelectNode]);
+  const dialogProps = { line, profiles, onClose: () => setDialog(null), onSaved: changed };
+  const ws: LineageWorkspace = { line, profiles, cultures, lots, logs };
   const daily = logs.filter(
     (l) =>
       (!filterCulture || l.cultureId === filterCulture) &&
       (!filterType || (filterType === 'thaw' ? l.operation === 'thaw' : l.type === filterType && !(filterType === 'note' && l.operation))),
   );
   const operationLog = logs.find((l) => l.id === editingOperation);
-  const operationCulture = detail?.cultures.find((c) => c.id === operationLog?.cultureId);
+  const operationCulture = cultures.find((c) => c.id === operationLog?.cultureId);
   return (
     <div className="cell-workspace">
-      {error && (
-        <div role="alert" className="text-danger text-sm">
-          {error}{' '}
-          <button className={smallBtnCls} onClick={() => void load()}>
-            다시 불러오기
-          </button>
-        </div>
-      )}
-      {loading && <p className="cell-empty">계보·기록을 불러오는 중…</p>}
+      {graphError && <LoadError message={`계보: ${graphError}`} onRetry={reloadGraph} />}
+      {logsError && <LoadError message={`기록: ${logsError}`} onRetry={reloadLogs} />}
+      {((graphLoading && !graphData) || (logsLoading && !logsData)) && <p role="status" className="cell-empty">계보·기록을 불러오는 중…</p>}
       <div className="cell-workspace-columns">
         <div className="cell-workspace-main">
           <section className="workbench-panel cell-ws-graph">
@@ -367,7 +337,7 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
               </button>
             </div>
             <div ref={container} className="cell-graph">
-              {!loading && !graph.nodes.length && <div className="cell-graph-empty">stock 또는 배양을 입고하여 계보를 시작하세요.</div>}
+              {graphData && !graph.nodes.length && <div className="cell-graph-empty">stock 또는 배양을 입고하여 계보를 시작하세요.</div>}
               <ReactFlow<FlowNode, FlowEdge>
                 colorMode={theme}
                 nodes={nodes}
@@ -377,8 +347,7 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
                 nodesConnectable={false}
                 onNodeClick={(_, n) => {
                   if (n.type !== 'plate') return selectNode(n.id);
-                  setPlateSelection(n.data.status === 'active' ? { cultureId: n.data.cultureId, no: n.data.no } : null);
-                  onSelectNode(n.data.cultureId);
+                  onSelectNode(n.data.cultureId, n.data.status === 'active' ? n.data.no : undefined);
                 }}
                 onEdgeClick={(_, e) => {
                   if (e.data?.logId) setEditingOperation(e.data.logId);
@@ -398,7 +367,7 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
             <div className="cell-log-filters">
               <select aria-label="배양 필터" className={inputCls} value={filterCulture} onChange={(e) => setFilterCulture(e.target.value)}>
                 <option value="">모든 배양</option>
-                {detail?.cultures.map((c) => (
+                {cultures.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.label}
                   </option>
@@ -465,7 +434,7 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
                 </tbody>
               </table>
             </div>
-            {!loading && !daily.length && (
+            {logsData && !daily.length && (
               <p className="cell-empty">
                 {logs.length ? '필터에 맞는 기록이 없습니다.' : '아직 기록이 없습니다. 오른쪽에서 오늘의 기록을 남기세요.'}
               </p>
@@ -475,9 +444,9 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
         <div className="cell-workspace-side">
           <QuickRecord
             line={line}
-            cultures={detail?.cultures ?? []}
-            lots={detail?.lots ?? []}
-            profiles={detail?.profiles ?? []}
+            cultures={cultures}
+            lots={lots}
+            profiles={profiles}
             selected={selected}
             selectedPlate={selectedPlate}
             onSelect={selectNode}
@@ -485,16 +454,18 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
             onReceive={() => setDialog('culture')}
           />
           {lot || culture ? (
-            <NodeDrawer
-              key={selected}
-              ws={ws}
-              lot={lot}
-              culture={culture}
-              selectedPlate={selectedPlate}
-              onSelect={selectNode}
-              onClose={() => selectNode(null)}
-              onChanged={changed}
-            />
+            <div ref={selectedDetails}>
+              <NodeDrawer
+                key={selected}
+                ws={ws}
+                lot={lot}
+                culture={culture}
+                selectedPlate={selectedPlate}
+                onSelect={selectNode}
+                onClose={() => selectNode(null)}
+                onChanged={changed}
+              />
+            </div>
           ) : (
             <section className="workbench-panel cell-selection">
               <h3>선택한 배양</h3>
@@ -507,7 +478,7 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
         <div className="cell-panel-heading">
           <h3>동결 · stock 재고</h3>
           <span>
-            남은 {detail?.lots.reduce((sum, l) => sum + l.vialsRemaining, 0) ?? 0} vial · stock {detail?.lots.length ?? 0}개
+            남은 {lots.reduce((sum, l) => sum + l.vialsRemaining, 0)} vial · stock {lots.length}개
           </span>
         </div>
         <div className="cell-table-scroll">
@@ -524,7 +495,7 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
               </tr>
             </thead>
             <tbody>
-              {detail?.lots.map((l) => (
+              {lots.map((l) => (
                 <tr key={l.id} className={selected === l.id ? 'is-selected' : ''} onClick={() => selectNode(l.id)}>
                   <td>
                     <button className="cell-text-button cell-stock-label" onClick={() => selectNode(l.id)}>
@@ -569,14 +540,14 @@ function LineageInner({ line, focusNodeId, onSelectNode, onChanged, externalRevi
             </tbody>
           </table>
         </div>
-        {!loading && !detail?.lots.length && <p className="cell-empty">동결 재고가 없습니다. stock을 입고하거나 활성 배양을 동결하세요.</p>}
+        {!lots.length && <p className="cell-empty">동결 재고가 없습니다. stock을 입고하거나 활성 배양을 동결하세요.</p>}
       </section>
       {dialog === 'lot' && <ReceiveLotDialog {...dialogProps} />}
       {dialog === 'culture' && <ReceiveCultureDialog {...dialogProps} />}
       {operationLog?.operation && operationCulture && (
         <OperationLogDialog log={operationLog} culture={operationCulture} ws={ws} onClose={() => setEditingOperation(null)} onSaved={changed} />
       )}
-      {thaw && <ThawDialog line={line} profiles={detail?.profiles ?? []} lot={thaw} onClose={() => setThaw(null)} onSaved={changed} />}
+      {thaw && <ThawDialog line={line} profiles={profiles} lot={thaw} onClose={() => setThaw(null)} onSaved={changed} />}
     </div>
   );
 }

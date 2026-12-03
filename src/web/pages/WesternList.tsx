@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { Plus, Rows3, Trash2 } from 'lucide-react';
 import type { WesternRunMeta, WesternRunView } from '../../shared/western';
 import { api } from '../api';
 import { btnCls, solidDangerBtnCls, Dialog, primaryBtnCls, smallIconBtnCls } from '../components/Dialog';
 import { useToast } from '../components/Toast';
-import { PageHeader } from '../components/Workbench';
+import { LoadError, PageHeader } from '../components/Workbench';
+import { useApiResource } from '../state/useApiResource';
 
 const STATUS: Record<WesternRunMeta['status'], { label: string; cls: string }> = {
   planned: { label: '계획', cls: 'bg-hover text-fg-muted' },
@@ -14,37 +15,55 @@ const STATUS: Record<WesternRunMeta['status'], { label: string; cls: string }> =
 };
 
 export function WesternList() {
-  const [runs, setRuns] = useState<WesternRunMeta[] | null>(null),
-    [error, setError] = useState(''),
-    [remove, setRemove] = useState<WesternRunMeta | null>(null);
+  const { data, error, loading, reload } = useApiResource<WesternRunMeta[]>('/api/western');
+  const [remove, setRemove] = useState<WesternRunMeta | null>(null);
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const runs = useMemo(() => (deletedIds.size ? data?.filter((run) => !deletedIds.has(run.id)) : data), [data, deletedIds]);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [, navigate] = useLocation(),
     toast = useToast();
-  useEffect(() => {
-    api<WesternRunMeta[]>('/api/western')
-      .then(setRuns)
-      .catch((e) => setError(e.message));
-  }, []);
+  async function create() {
+    if (loading || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const result = await api<WesternRunView>('/api/western', { method: 'POST', json: {} });
+      navigate(`/western/${result.run.id}`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '생성에 실패했습니다', { tone: 'error' });
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function deleteRun(id: string) {
+    if (loading || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await api(`/api/western/${id}`, { method: 'DELETE' });
+      setDeletedIds((ids) => new Set(ids).add(id));
+      setRemove(null);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '삭제에 실패했습니다', { tone: 'error' });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  const mutationDisabled = loading || busy;
   const newButton = (
-    <button
-      className={primaryBtnCls}
-      onClick={() =>
-        void api<WesternRunView>('/api/western', { method: 'POST', json: {} })
-          .then((v) => navigate(`/western/${v.run.id}`))
-          .catch((e) => toast(e.message, { tone: 'error' }))
-      }
-    >
+    <button className={primaryBtnCls} disabled={mutationDisabled} onClick={create}>
       <Plus size={14} />새 실험
     </button>
   );
   return (
     <div className="workbench-page">
       <PageHeader eyebrow="Immunoblot" title="Western blot" note="겔 조성부터 로딩·항체·단계 체크까지 한 실험씩 기록합니다." actions={newButton} />
-      {error && (
-        <p role="alert" className="text-[13px] text-danger">
-          {error}
-        </p>
-      )}
-      {!runs && !error && <p className="text-[13px] text-fg-muted">실험을 불러오는 중…</p>}
+      {error && <LoadError message={error} onRetry={reload} />}
+      {!runs && loading && <p role="status" className="text-[13px] text-fg-muted">실험을 불러오는 중…</p>}
       {runs?.length === 0 && (
         <div className="workbench-panel px-8 py-14 text-center">
           <Rows3 size={24} strokeWidth={1.3} className="mx-auto mb-3 text-fg-dim" />
@@ -73,6 +92,7 @@ export function WesternList() {
                 className={`${smallIconBtnCls} opacity-0 focus-visible:opacity-100 group-hover:opacity-100`}
                 aria-label={`${r.title} 삭제`}
                 title="실험 삭제"
+                disabled={mutationDisabled}
                 onClick={() => setRemove(r)}
               >
                 <Trash2 size={14} />
@@ -85,22 +105,13 @@ export function WesternList() {
         <Dialog
           title="실험 삭제"
           onClose={() => setRemove(null)}
+          dismissible={!busy}
           footer={(close) => (
             <>
-              <button className={btnCls} onClick={close}>
+              <button className={btnCls} disabled={busy} onClick={close}>
                 취소
               </button>
-              <button
-                className={solidDangerBtnCls}
-                onClick={() =>
-                  void api(`/api/western/${remove.id}`, { method: 'DELETE' })
-                    .then(() => {
-                      setRuns((v) => v?.filter((r) => r.id !== remove.id) ?? v);
-                      setRemove(null);
-                    })
-                    .catch((e) => toast(e.message, { tone: 'error' }))
-                }
-              >
+              <button className={solidDangerBtnCls} disabled={mutationDisabled} onClick={() => void deleteRun(remove.id)}>
                 삭제
               </button>
             </>

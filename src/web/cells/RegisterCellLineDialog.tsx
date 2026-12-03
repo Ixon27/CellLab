@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CellLineDto, CellosaurusHit, CellosaurusInfo } from '../../shared/cell-line';
 import { api } from '../api';
 import { Dialog, inputCls, btnCls, primaryBtnCls } from '../components/Dialog';
@@ -10,6 +10,7 @@ export function RegisterCellLineDialog({ onClose, onCreated }: { onClose(): void
   const [hits, setHits] = useState<CellosaurusHit[]>([]);
   const [form, setForm] = useState<LineForm | null>(null);
   const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
   const toast = useToast();
   useEffect(() => {
     let alive = true;
@@ -43,12 +44,14 @@ export function RegisterCellLineDialog({ onClose, onCreated }: { onClose(): void
     }
   }
   async function save() {
-    if (!form) return;
+    if (!form || saving.current) return;
+    saving.current = true;
     setBusy(true);
     try {
       onCreated(await api<CellLineDto>('/api/cell-lines', { method: 'POST', json: form }));
     } catch (e) {
       toast(String(e), { tone: 'error' });
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -57,9 +60,10 @@ export function RegisterCellLineDialog({ onClose, onCreated }: { onClose(): void
       title="세포주 등록"
       width={780}
       onClose={onClose}
+      dismissible={!saving.current}
       footer={
         <>
-          <button className={btnCls} onClick={onClose}>
+          <button className={btnCls} disabled={saving.current} onClick={onClose}>
             취소
           </button>
           <button className={primaryBtnCls} disabled={!form || busy} onClick={save}>

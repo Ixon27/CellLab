@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { Link } from 'wouter';
+import { useSearch } from 'wouter/use-browser-location';
 import type { ProfileDto } from '../../shared/cell-line';
 import { PLAN_STAGE_LABELS, PLAN_STATUS_LABELS, mediumRecipe, type CultureExecutionPlan, type PlanStage } from '../../shared/culture-plan';
 import { inputCls } from '../components/Dialog';
 import type { MediumProductSnapshot } from '../../shared/lab-products';
 import { productDetailText } from '../components/MediumProductPicker';
 import { stageReadiness } from './culture-plan-state';
+import { cellDetailHref } from './detail-location';
 
 const groups = [
   ['bank_reply', '분양처 개별 답변'],
@@ -167,12 +169,13 @@ export function CulturePlanGuide({
   lineId: string;
   fallback?: boolean;
 }) {
+  const search = useSearch();
   const plan = profile?.executionPlan;
   if (!plan)
     return (
       <p className="mb-3 text-xs text-fg-muted">
         이 단계의 실행 계획이 없습니다 ·{' '}
-        <Link className="text-accent" href={`/cells/${lineId}?tab=profiles`}>
+        <Link className="text-accent" href={cellDetailHref(lineId, search, 'profiles')}>
           배양 조건에서 설정
         </Link>
       </p>

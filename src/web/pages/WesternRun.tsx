@@ -21,7 +21,8 @@ import { ProtocolPreview } from '../components/ProtocolPreview';
 import { OptionCombobox } from '../components/OptionCombobox';
 import { StepTimer } from '../components/StepTimer';
 import { useCopy, useToast } from '../components/Toast';
-import { SaveStatus, StepRail, StepSection } from '../components/Workbench';
+import { LoadError, SaveStatus, StepRail, StepSection } from '../components/Workbench';
+import { useApiResource } from '../state/useApiResource';
 import type { SaveState, WorkflowStep } from '../components/Workbench';
 import './western.css';
 
@@ -71,7 +72,6 @@ function RecipeTable({ rows }: { rows: GelRow[] }) {
 }
 export function WesternRun({ id }: { id: string }) {
   const [view, setView] = useState<WesternRunView | null>(null),
-    [error, setError] = useState(''),
     [saving, setSaving] = useState(''),
     [protocols, setProtocols] = useState<Protocol[]>([]),
     [protocol, setProtocol] = useState<Protocol | null>(null),
@@ -87,17 +87,17 @@ export function WesternRun({ id }: { id: string }) {
   const importLock = useRef(false);
   const toast = useToast(),
     copy = useCopy();
+  const { data: initial, error, reload } = useApiResource<WesternRunView>(`/api/western/${id}`);
   useEffect(() => {
-    api<WesternRunView>(`/api/western/${id}`)
-      .then((v) => {
-        setView(v);
-        latest.current = v;
-      })
-      .catch((e) => setError(e.message));
+    if (!initial) return;
+    latest.current = initial;
+    setView(initial);
+  }, [initial]);
+  useEffect(() => {
     api<Protocol[]>('/api/protocols?category=western')
       .then(setProtocols)
       .catch((e) => toast(e.message, { tone: 'error' }));
-  }, [id, toast]);
+  }, [toast]);
   useEffect(() => {
     if (!view || importing || saved.current === revision.current) return;
     const version = revision.current;
@@ -187,12 +187,7 @@ export function WesternRun({ id }: { id: string }) {
   function data(fn: (d: WesternData) => void) {
     change((v) => fn(v.data));
   }
-  if (error)
-    return (
-      <p role="alert" className="p-6 text-danger">
-        {error}
-      </p>
-    );
+  if (error) return <LoadError message={error} onRetry={reload} />;
   if (!view) return <p className="p-6 text-fg-muted">실험을 불러오는 중…</p>;
   const d = view.data,
     auto = westernAutoRecord(d),

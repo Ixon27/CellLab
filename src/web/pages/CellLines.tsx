@@ -1,29 +1,48 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Link, useLocation } from 'wouter';
-import { ArrowUpRight, FlaskConical, Plus, Search, TriangleAlert } from 'lucide-react';
+import { ArrowUpRight, FlaskConical, Plus, Search, TriangleAlert, X } from 'lucide-react';
 import type { CellLineListItem } from '../../shared/cell-line';
-import { api } from '../api';
-import { inputCls, primaryBtnCls } from '../components/Dialog';
-import { useToast } from '../components/Toast';
+import { btnCls, iconBtnCls, inputCls, primaryBtnCls } from '../components/Dialog';
 import { RegisterCellLineDialog } from '../cells/RegisterCellLineDialog';
-import { PageHeader } from '../components/Workbench';
+import { LoadError, PageHeader } from '../components/Workbench';
+import { cellHref, useCellSearch } from '../state/cellLibraryNavigation';
+import { useApiResource } from '../state/useApiResource';
 
 export function CellLines() {
-  const [lines, setLines] = useState<CellLineListItem[]>([]);
-  const [q, setQ] = useState('');
-  const [register, setRegister] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const { data: lines, error, loading, reload } = useApiResource<CellLineListItem[]>('/api/cell-lines');
   const [, navigate] = useLocation();
-  const toast = useToast();
-  useEffect(() => {
-    api<CellLineListItem[]>('/api/cell-lines')
-      .then((rows) => {
-        setLines(rows);
-        setLoaded(true);
-      })
-      .catch((e: Error) => toast(e.message, { tone: 'error' }));
-  }, [toast]);
-  const filtered = lines.filter((l) => [l.name, l.species, ...l.tags].join(' ').toLowerCase().includes(q.toLowerCase()));
+  const search = useCellSearch();
+  const q = search.get('q') ?? '';
+  const register = search.get('action') === 'register';
+  const focusSearch = search.get('focus') === 'search';
+  const libraryHref = cellHref('/cells', q);
+  const searchInput = useRef<HTMLInputElement>(null);
+
+  useLayoutEffect(() => {
+    if (!focusSearch || register) return;
+    searchInput.current?.focus();
+    navigate(libraryHref, { replace: true });
+  }, [focusSearch, libraryHref, navigate, register]);
+
+  function setQuery(value: string) {
+    navigate(cellHref('/cells', value), { replace: true });
+  }
+
+  function clearSearch() {
+    setQuery('');
+    searchInput.current?.focus();
+  }
+
+  function openRegistration() {
+    navigate(cellHref('/cells', q, { action: 'register' }), { replace: true });
+  }
+
+  function closeRegistration() {
+    navigate(libraryHref, { replace: true });
+  }
+
+  const query = q.trim().toLowerCase();
+  const filtered = (query ? lines?.filter((l) => [l.name, l.species, ...l.tags].join(' ').toLowerCase().includes(query)) : lines) ?? [];
   const groups = [...new Set(filtered.map((l) => l.category || '기타'))];
   return (
     <div className="workbench-page">
@@ -32,22 +51,39 @@ export function CellLines() {
         title="세포주"
         note="세포주를 열어 배양 계보와 일별 기록을 이어가세요."
         actions={
-          <button className={primaryBtnCls} onClick={() => setRegister(true)}>
+          <button className={primaryBtnCls} onClick={openRegistration}>
             <Plus size={14} />
             세포주 등록
           </button>
         }
       />
-      <div className="relative mb-7 max-w-sm">
-        <Search size={14} className="pointer-events-none absolute left-2.5 top-2.5 text-fg-dim" />
-        <input
-          className={`${inputCls} !pl-8`}
-          aria-label="세포주 검색"
-          placeholder="이름, 태그, 종으로 검색"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
+      <div className="mb-7 max-w-sm">
+        <div className="relative">
+          <Search size={14} className="pointer-events-none absolute left-2.5 top-2.5 text-fg-dim" aria-hidden />
+          <input
+            ref={searchInput}
+            role="searchbox"
+            className={`${inputCls} !pl-8 ${q ? '!pr-9' : ''}`}
+            aria-label="세포주 검색"
+            placeholder="이름, 태그, 종으로 검색"
+            value={q}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {q && (
+            <button
+              type="button"
+              className={`${iconBtnCls} absolute right-0.5 top-1/2 -translate-y-1/2`}
+              aria-label="검색어 지우기"
+              title="검색어 지우기"
+              onClick={clearSearch}
+            >
+              <X size={14} aria-hidden />
+            </button>
+          )}
+        </div>
+        {query && lines && <p className="mt-1.5 text-[12px] text-fg-muted" role="status">검색 결과 {filtered.length}개</p>}
       </div>
+      {error && <LoadError message={error} onRetry={reload} />}
       {groups.map((group) => (
         <section key={group} className="mb-6">
           <div className="mb-2 flex items-center gap-2 px-1">
@@ -58,7 +94,7 @@ export function CellLines() {
             {filtered
               .filter((l) => (l.category || '기타') === group)
               .map((l) => (
-                <Link key={l.id} href={`/cells/${l.id}`} className="group flex items-center gap-4 px-4 py-4 hover:bg-hover">
+                <Link key={l.id} href={cellHref(`/cells/${l.id}`, q)} className="group flex items-center gap-4 px-4 py-4 hover:bg-hover">
                   <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line text-fg-muted">
                     <FlaskConical size={17} strokeWidth={1.5} />
                   </div>
@@ -94,23 +130,33 @@ export function CellLines() {
           </div>
         </section>
       ))}
-      {!loaded && <p className="text-[13px] text-fg-muted">세포주를 불러오는 중…</p>}
-      {loaded && !filtered.length && (
+      {loading && !lines && <p className="text-[13px] text-fg-muted" role="status">세포주를 불러오는 중…</p>}
+      {!error && lines && !filtered.length && (
         <div className="workbench-panel px-8 py-14 text-center">
           <FlaskConical size={24} strokeWidth={1.3} className="mx-auto mb-3 text-fg-dim" />
-          <p className="font-medium">{q ? '검색 결과가 없습니다' : '첫 세포주를 등록하세요'}</p>
+          <p className="font-medium">{query ? '검색 결과가 없습니다' : '첫 세포주를 등록하세요'}</p>
           <p className="mb-5 mt-1 text-[12px] text-fg-muted">
-            {q ? '다른 이름이나 태그로 검색해 보세요.' : 'Cellosaurus에서 찾거나 직접 입력할 수 있습니다.'}
+            {query ? '다른 이름, 태그나 종으로 검색해 보세요.' : 'Cellosaurus에서 찾거나 직접 입력할 수 있습니다.'}
           </p>
-          {!q && (
-            <button className={primaryBtnCls} onClick={() => setRegister(true)}>
+          {query ? (
+            <button className={btnCls} onClick={clearSearch}>전체 세포주 보기</button>
+          ) : (
+            <button className={primaryBtnCls} onClick={openRegistration}>
               <Plus size={14} />
               세포주 등록
             </button>
           )}
         </div>
       )}
-      {register && <RegisterCellLineDialog onClose={() => setRegister(false)} onCreated={(l) => navigate(`/cells/${l.id}`)} />}
+      {register && (
+        <RegisterCellLineDialog
+          onClose={closeRegistration}
+          onCreated={(line) => {
+            closeRegistration();
+            navigate(cellHref(`/cells/${line.id}`, q));
+          }}
+        />
+      )}
     </div>
   );
 }

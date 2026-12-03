@@ -198,14 +198,14 @@ lineage.get('/dashboard', (c) => {
   });
   const lowStock = db
     .prepare(
-      'SELECT l.id AS lotId,l.label,c.name AS lineName,l.vials_remaining AS vialsRemaining FROM cryo_lots l JOIN cell_lines c ON c.id=l.cell_line_id WHERE l.vials_remaining<=? ORDER BY l.vials_remaining,l.event_at',
+      'SELECT l.id AS lotId,l.cell_line_id AS lineId,l.label,c.name AS lineName,l.vials_remaining AS vialsRemaining FROM cryo_lots l JOIN cell_lines c ON c.id=l.cell_line_id WHERE l.vials_remaining<=? ORDER BY l.vials_remaining,l.event_at',
     )
     .all(LOW_VIAL_THRESHOLD);
   const recentBradford = db
-    .prepare('SELECT id,title,performed_at AS performedAt FROM bradford_assays ORDER BY performed_at DESC LIMIT 5')
+    .prepare('SELECT id,title,performed_at AS performedAt FROM bradford_assays ORDER BY performed_at DESC,created_at DESC,id DESC LIMIT 5')
     .all();
   const recentWestern = db
-    .prepare('SELECT id,title,performed_at AS performedAt,status FROM western_runs ORDER BY performed_at DESC LIMIT 5')
+    .prepare('SELECT id,title,performed_at AS performedAt,status FROM western_runs ORDER BY performed_at DESC,created_at DESC,id DESC LIMIT 5')
     .all();
   return c.json({ activeCultures, lowStock, recentBradford, recentWestern });
 });

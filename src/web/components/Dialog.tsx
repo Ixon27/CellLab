@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { reducedMotion } from './motion';
 
 const EXIT_MS = 150;
+const dialogStack: HTMLDivElement[] = [];
+const TAB_STOPS = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable]';
 
 /**
  * Modal shell. Esc, a backdrop press and ✕ play the exit animation, then call `onClose`.
@@ -26,12 +28,17 @@ export function Dialog({
 }) {
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // React autofocus runs before layout effects, so remember the trigger before the portal commits.
+  const [previousFocus] = useState(() => document.activeElement);
+  const dismissibleRef = useRef(dismissible);
+  dismissibleRef.current = dismissible;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const requestClose = useCallback(() => {
-    if (!dismissible || closingRef.current) return;
+    if (!dismissibleRef.current || closingRef.current || dialogStack.at(-1) !== panelRef.current) return;
     closingRef.current = true;
     if (reducedMotion()) {
       onCloseRef.current();
@@ -39,17 +46,76 @@ export function Dialog({
     }
     setClosing(true);
     timer.current = setTimeout(() => onCloseRef.current(), EXIT_MS);
-  }, [dismissible]);
+  }, []);
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useLayoutEffect(() => {
+    const panel = panelRef.current!;
+    const isTop = () => dialogStack.at(-1) === panel;
+    const focus = (element: HTMLElement) => element.focus({ preventScroll: true });
+    dialogStack.push(panel);
+    if (!panel.contains(document.activeElement)) focus(panel);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') requestClose();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTop() || (event.key !== 'Escape' && event.key !== 'Tab')) return;
+      // Let controls inside the modal use the key, but don't pass it to window shortcuts.
+      event.stopPropagation();
+      if (event.defaultPrevented) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!event.repeat) requestClose();
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+
+      let first: HTMLElement | undefined;
+      let last: HTMLElement | undefined;
+      for (const element of panel.querySelectorAll<HTMLElement>(TAB_STOPS)) {
+        if (element.tabIndex < 0 && !(element.isContentEditable && !element.hasAttribute('tabindex'))) continue;
+        if (element.matches(':disabled') || element.closest('[inert]') || !element.checkVisibility({ visibilityProperty: true })) continue;
+        // Positive tab indices come before the regular DOM-ordered stops.
+        const order = element.tabIndex > 0 ? element.tabIndex : Infinity;
+        if (!first || order < (first.tabIndex > 0 ? first.tabIndex : Infinity)) first = element;
+        if (!last || order >= (last.tabIndex > 0 ? last.tabIndex : Infinity)) last = element;
+      }
+
+      const active = document.activeElement;
+      if (!first || active === panel || !panel.contains(active) || active === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        focus((event.shiftKey ? last : first) ?? panel);
+      }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [requestClose]);
+    const onFocusIn = (event: FocusEvent) => {
+      if (!isTop() || panel.contains(event.target as Node)) return;
+      // A nested modal can autofocus before its own layout effect puts it on the stack.
+      queueMicrotask(() => {
+        if (isTop() && !panel.contains(document.activeElement)) focus(panel);
+      });
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('focusin', onFocusIn);
+      clearTimeout(timer.current);
+      dialogStack.splice(dialogStack.indexOf(panel), 1);
+      queueMicrotask(() => {
+        // Ignore StrictMode's simulated unmount, where the portal is still in the DOM.
+        if (panel.isConnected) return;
+        const top = dialogStack.at(-1);
+        if (previousFocus instanceof HTMLElement && previousFocus.isConnected && (!top || top.contains(previousFocus))) {
+          focus(previousFocus);
+        }
+        if (top && !top.contains(document.activeElement)) focus(top);
+      });
+    };
+  }, [previousFocus, requestClose]);
+
+  const stopWhileClosing = (event: SyntheticEvent) => {
+    // Cancellation has already won; an action clicked during the exit must not start a write.
+    if (!closingRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
 
   const footerNode = typeof footer === 'function' ? footer(requestClose) : footer;
   return createPortal(
@@ -59,6 +125,8 @@ export function Dialog({
       onMouseDown={requestClose}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -66,6 +134,8 @@ export function Dialog({
         data-closing={closing || undefined}
         style={{ maxWidth: width }}
         onMouseDown={(e) => e.stopPropagation()}
+        onClickCapture={stopWhileClosing}
+        onSubmitCapture={stopWhileClosing}
       >
         <div className="flex items-center gap-2 px-5 pt-4 pb-3">
           <h2 className="flex-1 text-[15px] font-semibold text-fg">{title}</h2>

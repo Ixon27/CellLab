@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from 'wouter';
+import { useSearch } from 'wouter/use-browser-location';
 import type { CellLineDetailDto } from '../../shared/cell-line';
 import { PLAN_STAGE_LABELS } from '../../shared/culture-plan';
 import { SPEC_STATUS_LABELS, SURFACE_LABELS } from '../../shared/lab-products';
@@ -13,6 +14,7 @@ import {
   sourceBadgeText,
 } from './current-culture-state';
 import type { SourceBadge, SummaryLog, ValueRow } from './current-culture-state';
+import { cellDetailHref } from './detail-location';
 
 /** Journal of the one selected culture. `loaded` = at least one successful response; `failed` = the latest request failed. */
 interface Journal {
@@ -95,6 +97,7 @@ function Env({ row }: { row: ValueRow }) {
 
 export function CurrentCultureSummary({ detail }: { detail: CellLineDetailDto }) {
   const lineId = detail.line.id;
+  const search = useSearch();
   const [requested, setRequested] = useState<string | null>(() => readStored(lineId));
   const [journal, setJournal] = useState<Journal | null>(null);
   const now = useNow();
@@ -154,7 +157,7 @@ export function CurrentCultureSummary({ detail }: { detail: CellLineDetailDto })
             {profile ? (
               <>
                 조건 세트{' '}
-                <Link className="text-accent" href={`/cells/${lineId}?tab=profiles&profile=${profile.id}`}>
+                <Link className="text-accent" href={cellDetailHref(lineId, search, 'profiles', { profile: profile.id })}>
                   {profile.name}
                 </Link>
                 {basis && ` · ${basis}`}

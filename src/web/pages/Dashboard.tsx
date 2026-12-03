@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation } from 'wouter';
+import { Link } from 'wouter';
 import { ArrowUpRight, FlaskConical, Plus, RotateCw } from 'lucide-react';
 import type { LogDto } from '../../shared/cell-line';
-import { api } from '../api';
+import { useApiResource } from '../state/useApiResource';
 import { btnCls, primaryBtnCls } from '../components/Dialog';
-import { PageHeader } from '../components/Workbench';
+import { LoadError, PageHeader } from '../components/Workbench';
 
 interface DashboardData {
   activeCultures: {
@@ -22,25 +21,24 @@ interface DashboardData {
     feedOverdue: boolean;
     overPassage: boolean;
   }[];
-  lowStock: { lotId: string; label: string; lineName: string; vialsRemaining: number }[];
+  lowStock: { lotId: string; lineId: string; label: string; lineName: string; vialsRemaining: number }[];
   recentBradford: { id: string; title: string; performedAt: string }[];
   recentWestern: { id: string; title: string; performedAt: string; status: 'planned' | 'in_progress' | 'done' }[];
 }
+
+function RecentHeading({ title, href }: { title: string; href: string }) {
+  return (
+    <div className="mb-3 flex items-center justify-between gap-2">
+      <h2 className="font-semibold">{title}</h2>
+      <Link href={href} aria-label={`${title} 전체 보기`} className="flex items-center gap-1 text-[11px] text-fg-muted hover:text-fg">
+        전체 보기 <ArrowUpRight size={12} aria-hidden />
+      </Link>
+    </div>
+  );
+}
+
 export function Dashboard() {
-  const [, navigate] = useLocation();
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(async () => {
-    try {
-      setData(await api<DashboardData>('/api/dashboard'));
-      setError(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { data, error, loading, reload } = useApiResource<DashboardData>('/api/dashboard');
   return (
     <div className="workbench-page space-y-5">
       <PageHeader
@@ -49,23 +47,19 @@ export function Dashboard() {
         note="진행 중인 배양과 다음 작업을 한눈에 확인하세요."
         actions={
           <>
-            <button className={btnCls} onClick={() => void load()}>
+            <button className={btnCls} onClick={reload} disabled={loading}>
               <RotateCw size={13} />
               새로 고침
             </button>
-            <Link href="/cells" className={primaryBtnCls}>
+            <Link href="/cells?action=register" className={primaryBtnCls}>
               <Plus size={14} />
-              세포주 관리
+              세포주 등록
             </Link>
           </>
         }
       />
-      {error && (
-        <p role="alert" className="text-sm text-danger">
-          {error}
-        </p>
-      )}
-      {!data && !error && <p className="text-sm text-fg-muted">불러오는 중…</p>}
+      {error && <LoadError message={error} onRetry={reload} />}
+      {!data && loading && <p className="text-sm text-fg-muted">불러오는 중…</p>}
       {data && (
         <>
           <section className="workbench-panel overflow-hidden">
@@ -82,8 +76,8 @@ export function Dashboard() {
             {data.activeCultures.length === 0 ? (
               <div className="py-8 text-center text-sm text-fg-muted">
                 세포주를 등록하고 stock을 입고하세요{' '}
-                <Link href="/cells" className="ml-2 text-accent">
-                  세포주로 이동
+                <Link href="/cells?action=register" className="ml-2 text-accent">
+                  세포주 등록
                 </Link>
               </div>
             ) : (
@@ -102,10 +96,10 @@ export function Dashboard() {
                     {data.activeCultures.map((c) => {
                       const href = `/cells/${c.lineId}?tab=lineage&node=${encodeURIComponent(c.id)}`;
                       return (
-                        <tr key={c.id} className="cursor-pointer border-t border-line hover:bg-sunken" onClick={() => navigate(href)}>
+                        <tr key={c.id} className="relative border-t border-line hover:bg-sunken">
                           <td className="px-3 py-2.5">{c.lineName}</td>
                           <td className="px-3 py-2.5">
-                            <Link href={href} className="font-medium text-fg hover:underline">
+                            <Link href={href} className="font-medium text-fg after:absolute after:inset-0 hover:underline">
                               {c.label}
                             </Link>
                           </td>
@@ -141,16 +135,19 @@ export function Dashboard() {
               <h2 className="mb-3 font-semibold">바이알 부족 (2개 이하)</h2>
               {data.lowStock.length === 0 && <p className="text-sm text-fg-muted">부족한 재고가 없습니다.</p>}
               {data.lowStock.map((l) => (
-                <div key={l.lotId} className="border-t border-line py-3 text-sm">
-                  <div className="font-medium">{l.label}</div>
+                <Link key={l.lotId} href={`/cells/${encodeURIComponent(l.lineId)}?tab=lineage&node=${encodeURIComponent(l.lotId)}`}
+                  className="group block border-t border-line py-3 text-sm">
+                  <span className="flex items-center gap-1 font-medium text-accent group-hover:underline">
+                    {l.label} <ArrowUpRight size={13} aria-hidden />
+                  </span>
                   <div className="text-xs text-fg-muted">
                     {l.lineName} · 남은 {l.vialsRemaining} 바이알
                   </div>
-                </div>
+                </Link>
               ))}
             </section>
             <section className="workbench-panel p-4">
-              <h2 className="mb-3 font-semibold">최근 Bradford</h2>
+              <RecentHeading title="최근 Bradford" href="/bradford" />
               {!data.recentBradford.length && <p className="text-sm text-fg-muted">아직 정량 기록이 없습니다.</p>}
               {data.recentBradford.map((a) => (
                 <Link key={a.id} href={`/bradford/${a.id}`} className="block border-t border-line py-3 text-sm text-accent">
@@ -160,7 +157,7 @@ export function Dashboard() {
               ))}
             </section>
             <section className="workbench-panel p-4">
-              <h2 className="mb-3 font-semibold">최근 Western blot</h2>
+              <RecentHeading title="최근 Western blot" href="/western" />
               {!data.recentWestern.length && <p className="text-sm text-fg-muted">아직 실험 기록이 없습니다.</p>}
               {data.recentWestern.map((a) => (
                 <Link key={a.id} href={`/western/${a.id}`} className="block border-t border-line py-3 text-sm text-accent">

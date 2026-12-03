@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useLocation, useSearch } from 'wouter';
-import type { CellLineDetailDto } from '../../shared/cell-line';
+import { ChevronLeft } from 'lucide-react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation } from 'wouter';
+import { useSearch } from 'wouter/use-browser-location';
+import type { CellLineDetailDto, CellLineDto } from '../../shared/cell-line';
 import { api } from '../api';
-import { Dialog, btnCls, primaryBtnCls, solidDangerBtnCls, inputCls } from '../components/Dialog';
+import { Dialog, btnCls, dangerBtnCls, primaryBtnCls, solidDangerBtnCls, inputCls } from '../components/Dialog';
 import { useToast } from '../components/Toast';
+import { LoadError } from '../components/Workbench';
+import { useApiResource } from '../state/useApiResource';
 import { CellLineInfoForm } from '../cells/CellLineInfoForm';
 import type { LineForm } from '../cells/CellLineInfoForm';
 import { ProfileEditor } from '../cells/ProfileEditor';
@@ -12,6 +16,8 @@ import { LiteraturePanel } from '../cells/LiteraturePanel';
 import { CellProtocolsPanel } from '../cells/CellProtocolsPanel';
 import { CurrentCultureSummary } from '../cells/CurrentCultureSummary';
 import { NotebookExportDialog } from '../cells/NotebookExportDialog';
+import { cellDetailHref } from '../cells/detail-location';
+
 const tabs = [
   ['lineage', '계보·기록'],
   ['protocols', '프로토콜'],
@@ -19,103 +25,134 @@ const tabs = [
   ['literature', '문헌·분양처 비교'],
   ['info', '정보'],
 ] as const;
+
+type Tab = (typeof tabs)[number][0];
+type Mutation = 'save' | 'delete';
+
+function selectedTab(params: URLSearchParams): Tab {
+  const tab = params.get('tab');
+  return tabs.find(([key]) => key === tab)?.[0] ?? 'lineage';
+}
+
+function infoValues({
+  name, species, tissue, disease, category, sex, growthMode, sourceBank, catalogNo, providerUrl, providers,
+  doublingTime, caution, biosafety, maxPassage, stockCellsPerMl, passageCellsPerCm2, tags, notes, synonyms, cellosaurusAc,
+}: LineForm): LineForm {
+  return {
+    name, species, tissue, disease, category, sex, growthMode, sourceBank, catalogNo, providerUrl, providers,
+    doublingTime, caution, biosafety, maxPassage, stockCellsPerMl, passageCellsPerCm2, tags, notes, synonyms, cellosaurusAc,
+  };
+}
+
 export function CellLineDetail({ id }: { id: string }) {
-  const [detail, setDetail] = useState<CellLineDetailDto | null>(null);
-  const [form, setForm] = useState<LineForm | null>(null);
+  const routeId = encodeURIComponent(id);
+  const detailPath = `/cells/${routeId}`;
+  const path = `/api/cell-lines/${routeId}`;
+  const { data, error, loading, reload } = useApiResource<CellLineDetailDto>(path);
+  const [draft, setDraft] = useState<LineForm | null>(null);
+  const [savedLine, setSavedLine] = useState<CellLineDto | null>(null);
+  // Keep the saved values visible until the refresh catches up, without touching a newer draft.
+  const detail = useMemo(
+    () => data && savedLine && savedLine.updatedAt > data.line.updatedAt ? { ...data, line: savedLine } : data,
+    [data, savedLine],
+  );
   const [deleting, setDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [confirm, setConfirm] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<Mutation | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const pending = useRef<Mutation | null>(null);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const isCurrent = useCallback(() => {
+    const { pathname } = window.location;
+    return active.current && (pathname === detailPath || pathname === `${detailPath}/`);
+  }, [detailPath]);
   const [, navigate] = useLocation();
   const search = useSearch();
   const params = new URLSearchParams(search);
-  const tab = tabs.find(([key]) => key === params.get('tab'))?.[0] ?? 'lineage';
+  const tab = selectedTab(params);
+  const q = params.get('q');
+  const libraryHref = q === null ? '/cells' : `/cells?${new URLSearchParams({ q })}`;
   const toast = useToast();
-  const reload = useCallback(() => {
-    api<CellLineDetailDto>(`/api/cell-lines/${id}`)
-      .then((d) => {
-        setDetail(d);
-        const {
-          name,
-          species,
-          tissue,
-          disease,
-          category,
-          sex,
-          growthMode,
-          sourceBank,
-          catalogNo,
-          providerUrl,
-          providers,
-          doublingTime,
-          caution,
-          biosafety,
-          maxPassage,
-          stockCellsPerMl,
-          passageCellsPerCm2,
-          tags,
-          notes,
-          synonyms,
-          cellosaurusAc,
-        } = d.line;
-        setForm({
-          name,
-          species,
-          tissue,
-          disease,
-          category,
-          sex,
-          growthMode,
-          sourceBank,
-          catalogNo,
-          providerUrl,
-          providers,
-          doublingTime,
-          caution,
-          biosafety,
-          maxPassage,
-          stockCellsPerMl,
-          passageCellsPerCm2,
-          tags,
-          notes,
-          synonyms,
-          cellosaurusAc,
-        });
-      })
-      .catch((e) => toast(String(e), { tone: 'error' }));
-  }, [id, toast]);
-  useEffect(reload, [reload]);
-  function selectTab(next: string, profile?: string) {
-    const p = new URLSearchParams();
-    p.set('tab', next);
-    if (profile) p.set('profile', profile);
-    navigate(`/cells/${id}?${p}`);
-  }
-  async function save() {
-    setBusy(true);
+  const selectTab = useCallback(
+    (
+      next: Tab,
+      selection?: Parameters<typeof cellDetailHref>[3],
+      { replace = false, from }: { replace?: boolean; from?: Tab } = {},
+    ) => {
+      if (!isCurrent()) return;
+      const search = window.location.search;
+      if (from && selectedTab(new URLSearchParams(search)) !== from) return;
+      navigate(cellDetailHref(id, search, next, selection), { replace });
+    },
+    [id, isCurrent, navigate],
+  );
+  const selectNode = useCallback(
+    (node: string | null, plate?: number) => selectTab(
+      'lineage', { node, plate: plate === undefined ? null : String(plate) }, { replace: true, from: 'lineage' },
+    ),
+    [selectTab],
+  );
+  async function save(form: LineForm) {
+    if (pending.current || !isCurrent()) return;
+    pending.current = 'save';
+    setBusy('save');
     try {
-      await api(`/api/cell-lines/${id}`, { method: 'PUT', json: form });
+      const saved = await api<CellLineDto>(path, { method: 'PUT', json: infoValues(form) });
+      if (!isCurrent()) return;
+      setSavedLine(saved);
+      setDraft((current) => current === draft ? null : current);
       reload();
       toast('세포주 정보를 저장했습니다');
     } catch (e) {
-      toast(String(e), { tone: 'error' });
+      if (isCurrent()) toast(String(e), { tone: 'error' });
     } finally {
-      setBusy(false);
+      pending.current = null;
+      if (active.current) setBusy(null);
     }
   }
   async function remove() {
-    setBusy(true);
+    if (pending.current || !isCurrent() || !detail || confirm !== detail.line.name) return;
+    pending.current = 'delete';
+    setBusy('delete');
+    setDeleteError(null);
     try {
-      await api(`/api/cell-lines/${id}`, { method: 'DELETE' });
-      navigate('/cells');
+      await api(path, { method: 'DELETE' });
+      if (isCurrent()) navigate(libraryHref, { replace: true });
     } catch (e) {
-      toast(String(e), { tone: 'error' });
-      setBusy(false);
+      pending.current = null;
+      if (active.current) {
+        setDeleteError(e instanceof Error ? e.message : String(e));
+        setBusy(null);
+      }
     }
   }
-  if (!detail || !form) return <div className="p-6 text-fg-muted">세포주 정보를 불러오는 중입니다.</div>;
+  const backLink = (
+    <Link href={libraryHref} className="-mb-2 inline-flex items-center gap-1 justify-self-start text-xs text-fg-muted hover:text-fg">
+      <ChevronLeft size={14} aria-hidden /> 세포주 목록
+    </Link>
+  );
+  if (!detail) {
+    return (
+      <div className="cell-detail-page">
+        {backLink}
+        {error ? (
+          <LoadError message={error} onRetry={reload} />
+        ) : (
+          loading && <p role="status" className="text-fg-muted">세포주 정보를 불러오는 중입니다.</p>
+        )}
+      </div>
+    );
+  }
+  const form = draft ?? detail.line;
+  const plate = params.get('plate');
   return (
     <div className="cell-detail-page">
+      {backLink}
       <header className="cell-detail-header">
         <div>
           <h1>{detail.line.name}</h1>
@@ -141,33 +178,42 @@ export function CellLineDetail({ id }: { id: string }) {
             <button className={btnCls} onClick={() => setExporting(true)}>
               실험노트 내보내기
             </button>
-            <button className={btnCls} onClick={() => { setConfirm(''); setDeleting(true); }}>
-              관리 · 세포주 삭제
-            </button>
           </div>
         </div>
       </header>
+      {error && <LoadError message={error} onRetry={reload} />}
       {detail.line.caution && <div className="rounded-lg bg-danger-soft p-3 text-danger">{detail.line.caution}</div>}
       <CurrentCultureSummary key={detail.line.id} detail={detail} />
       <nav className="cell-detail-tabs" aria-label="세포주 보기">
         {tabs.map(([key, label]) => (
-          <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => selectTab(key)}>
+          <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => { if (tab !== key) selectTab(key); }}>
             {label}
           </button>
         ))}
       </nav>
       {tab === 'info' && (
         <>
-          <CellLineInfoForm value={form} onChange={setForm} />
-          <div className="flex gap-2">
-            <button className={primaryBtnCls} disabled={busy} onClick={save}>
-              저장
+          <CellLineInfoForm value={form} onChange={setDraft} />
+          <div className="flex flex-wrap gap-2">
+            <button className={primaryBtnCls} disabled={busy !== null} onClick={() => void save(form)}>
+              {busy === 'save' ? '저장 중…' : '저장'}
             </button>
             {form.providerUrl && (
               <button className={btnCls} onClick={() => window.open(form.providerUrl!, '_blank')}>
                 분양처 페이지 열기
               </button>
             )}
+            <button
+              className={`${dangerBtnCls} ml-auto`}
+              disabled={busy !== null}
+              onClick={() => {
+                setConfirm('');
+                setDeleteError(null);
+                setDeleting(true);
+              }}
+            >
+              세포주 삭제
+            </button>
           </div>
         </>
       )}
@@ -176,39 +222,34 @@ export function CellLineDetail({ id }: { id: string }) {
           lineId={id}
           profiles={detail.profiles}
           selectedId={params.get('profile')}
-          onSelect={(profile) => selectTab('profiles', profile)}
+          onSelect={(profile) => selectTab('profiles', { profile }, { from: 'profiles' })}
           onChanged={reload}
         />
-      )}{' '}
+      )}
       {tab === 'literature' && (
         <LiteraturePanel
           line={detail.line}
           onProfileCreated={(profile: string) => {
             reload();
-            selectTab('profiles', profile);
+            selectTab('profiles', { profile }, { from: 'literature' });
           }}
         />
       )}
       {tab === 'lineage' && (
         <LineageView
-          line={detail.line}
-          focusNodeId={params.get('node')}
-          onSelectNode={(node) => {
-            const p = new URLSearchParams(search);
-            p.set('tab', 'lineage');
-            if (node) p.set('node', node);
-            else p.delete('node');
-            navigate(`/cells/${id}?${p}`, { replace: true });
-          }}
+          detail={detail}
+          focusNodeId={params.get('node') || null}
+          focusPlateNo={plate === null ? undefined : Number(plate)}
+          onSelectNode={selectNode}
           onChanged={reload}
         />
-      )}{' '}
+      )}
       {tab === 'protocols' && (
         <CellProtocolsPanel
           line={detail.line}
           profiles={detail.profiles}
           selected={params.get('protocol')}
-          onSelect={(protocol) => navigate(`/cells/${id}?tab=protocols&protocol=${encodeURIComponent(protocol)}`, { replace: true })}
+          onSelect={(protocol) => selectTab('protocols', { protocol }, { replace: true, from: 'protocols' })}
           onChanged={reload}
         />
       )}
@@ -216,17 +257,19 @@ export function CellLineDetail({ id }: { id: string }) {
       {deleting && (
         <Dialog
           title="세포주 삭제"
-          onClose={() => setDeleting(false)}
+          dismissible={busy !== 'delete'}
+          onClose={() => { if (pending.current !== 'delete') setDeleting(false); }}
           footer={
-            <button className={solidDangerBtnCls} disabled={confirm !== detail.line.name || busy} onClick={remove}>
-              영구 삭제
+            <button className={solidDangerBtnCls} disabled={confirm !== detail.line.name || busy !== null} onClick={remove}>
+              {busy === 'delete' ? '삭제 중…' : '영구 삭제'}
             </button>
           }
         >
           <p className="mb-3 text-sm">
             이 세포주의 배양 조건·바이알 재고·배양 계보·관찰 기록·문헌 비교 보고서가 영구 삭제됩니다. 별도 저장된 Bradford 정량, Western 실험과 프로토콜은 삭제되지 않습니다. 정량 데이터에 남은 배양 연결은 더 이상 열 수 없습니다. 확인하려면 세포주 이름을 입력하세요: {detail.line.name}
           </p>
-          <input className={inputCls} value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-label="삭제할 세포주 이름" />
+          <input className={inputCls} value={confirm} onChange={(e) => setConfirm(e.target.value)} disabled={busy === 'delete'} aria-label="삭제할 세포주 이름" />
+          {deleteError && <p role="alert" className="mt-2 text-sm text-danger">{deleteError}</p>}
         </Dialog>
       )}
     </div>

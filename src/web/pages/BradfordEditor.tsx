@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useLocation } from 'wouter';
 import * as Plot from '@observablehq/plot';
 import { ArrowLeft, ChevronRight, Ellipsis, Plus, Trash2, TriangleAlert, X } from 'lucide-react';
@@ -20,7 +20,8 @@ import { PlotFrame } from '../components/PlotFrame';
 import { useToast } from '../components/Toast';
 import { BradfordMeasure, BradfordPlateMap, plateWells, sampleHue } from '../components/BradfordPlate';
 import { BradfordLoading } from '../components/BradfordLoading';
-import { SaveStatus, StepRail, StepSection, type SaveState, type WorkflowStep } from '../components/Workbench';
+import { LoadError, SaveStatus, StepRail, StepSection, type SaveState, type WorkflowStep } from '../components/Workbench';
+import { useApiResource } from '../state/useApiResource';
 import { useResolvedTheme } from '../state/theme';
 import './bradford.css';
 
@@ -113,7 +114,6 @@ function PlateReps({ data, kind, index }: { data: BradfordData; kind: 'standard'
 export function BradfordEditor({ id }: { id: string }) {
   const [concentrationUnit, setConcentrationUnit] = useState<'ug' | 'mg'>('ug');
   const [detail, setDetail] = useState<Detail | null>(null),
-    [error, setError] = useState(''),
     [saveState, setSaveState] = useState<SaveState>('saved');
   const [selected, setSelected] = useState<number[]>([]),
     [paste, setPaste] = useState<'standards' | 'samples' | null>(null),
@@ -128,25 +128,18 @@ export function BradfordEditor({ id }: { id: string }) {
   const menuRef = useRef<HTMLDivElement>(null);
   const revision = useRef(0),
     savedRevision = useRef(0),
-    saving = useRef(false),
+    queue = useRef(Promise.resolve()),
+    deleted = useRef(false),
     latest = useRef<Detail | null>(null);
   const toast = useToast(),
     [, navigate] = useLocation();
   const theme = useResolvedTheme();
+  const { data: initial, error, reload } = useApiResource<Detail>(`/api/bradford/${id}`);
   useEffect(() => {
-    let live = true;
-    api<Detail>(`/api/bradford/${id}`)
-      .then((d) => {
-        if (live) {
-          latest.current = d;
-          setDetail(d);
-        }
-      })
-      .catch((e) => setError(e.message));
-    return () => {
-      live = false;
-    };
-  }, [id]);
+    if (!initial) return;
+    latest.current = initial;
+    setDetail(initial);
+  }, [initial]);
   useEffect(() => {
     api<CellLineListItem[]>('/api/cell-lines')
       .then(setLines)
@@ -184,51 +177,37 @@ export function BradfordEditor({ id }: { id: string }) {
       window.removeEventListener('keydown', onKey);
     };
   }, [menuOpen]);
-  // Serialize saves; never let an older response replace edits made during its request.
-  useEffect(() => {
-    if (!detail || revision.current === savedRevision.current) return;
-    let disposed = false;
-    async function save() {
-      if (saving.current) {
-        timer = setTimeout(save, 100);
-        return;
-      }
+  // Debounce while editing; navigation and explicit actions share the same ordered writes.
+  const flush = useCallback(() => {
+    if (!latest.current || revision.current === savedRevision.current || deleted.current) return Promise.resolve();
+    async function write() {
       const current = latest.current;
-      if (!current) return;
       const version = revision.current;
-      saving.current = true;
+      if (!current || version === savedRevision.current || deleted.current) return;
       setSaveState('saving');
-      try {
-        const response = await api<Detail>(`/api/bradford/${id}`, {
-          method: 'PUT',
-          json: {
-            title: current.assay.title,
-            performedAt: current.assay.performed_at,
-            protocolId: current.assay.protocol_id,
-            data: current.data,
-          },
-        });
-        savedRevision.current = version;
-        if (!disposed && version === revision.current) {
-          latest.current = response;
-          setDetail(response);
-          setSaveState('saved');
-        }
-      } catch (e) {
-        if (!disposed) {
-          setSaveState('failed');
-          toast(e instanceof Error ? e.message : '저장에 실패했습니다', { tone: 'error' });
-        }
-      } finally {
-        saving.current = false;
-      }
+      const response = await api<Detail>(`/api/bradford/${id}`, {
+        method: 'PUT',
+        json: { title: current.assay.title, performedAt: current.assay.performed_at, protocolId: current.assay.protocol_id, data: current.data },
+      });
+      savedRevision.current = version;
+      if (version !== revision.current || deleted.current) return;
+      latest.current = response;
+      setDetail(response);
+      setSaveState('saved');
     }
-    let timer = setTimeout(save, 800);
-    return () => {
-      disposed = true;
-      clearTimeout(timer);
-    };
-  }, [detail, id, toast]);
+    queue.current = queue.current.then(write, write);
+    return queue.current;
+  }, [id]);
+  const reportSaveError = useCallback((cause: unknown) => {
+    setSaveState('failed');
+    toast(cause instanceof Error ? cause.message : '저장에 실패했습니다', { tone: 'error' });
+  }, [toast]);
+  useEffect(() => {
+    if (revision.current === savedRevision.current) return;
+    const timer = setTimeout(() => void flush().catch(reportSaveError), 800);
+    return () => clearTimeout(timer);
+  }, [detail, flush, reportSaveError]);
+  useEffect(() => () => { void flush().catch(reportSaveError); }, [flush, reportSaveError]);
   function change(next: Detail) {
     revision.current++;
     latest.current = next;
@@ -308,21 +287,7 @@ export function BradfordEditor({ id }: { id: string }) {
   async function makeWestern(loading: NonNullable<BradfordData['loading']>) {
     if (!detail) return;
     try {
-      while (saving.current) {
-        const { promise, resolve } = Promise.withResolvers<void>();
-        setTimeout(resolve, 50);
-        await promise;
-      }
-      const current = latest.current!;
-      await api(`/api/bradford/${id}`, {
-        method: 'PUT',
-        json: {
-          title: current.assay.title,
-          performedAt: current.assay.performed_at,
-          protocolId: current.assay.protocol_id,
-          data: current.data,
-        },
-      });
+      await flush();
       const res = await api<{ run: { id: string } }>('/api/western', {
         method: 'POST',
         json: { fromBradford: { id, sampleIndexes: selected }, loading },
@@ -336,13 +301,17 @@ export function BradfordEditor({ id }: { id: string }) {
     setMenuOpen(false);
     if (!window.confirm('이 정량 실험을 삭제할까요?')) return;
     try {
+      deleted.current = true;
+      await queue.current.catch(() => {});
       await api(`/api/bradford/${id}`, { method: 'DELETE' });
       navigate('/bradford');
     } catch (e) {
+      deleted.current = false;
+      void flush().catch(reportSaveError);
       toast(e instanceof Error ? e.message : '삭제에 실패했습니다', { tone: 'error' });
     }
   }
-  if (error) return <p className="p-6 text-danger">{error}</p>;
+  if (error) return <LoadError message={error} onRetry={reload} />;
   if (!detail || !result) return <p className="p-6 text-fg-muted">정량 데이터를 불러오는 중…</p>;
   const d = detail.data;
   const plate = d.plate;
@@ -400,7 +369,11 @@ export function BradfordEditor({ id }: { id: string }) {
   return (
     <div className="workbench-page">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Link href="/bradford" className={iconBtnCls} aria-label="Bradford 목록" title="Bradford 목록">
+        <Link href="/bradford" className={iconBtnCls} aria-label="Bradford 목록" title="Bradford 목록" onClick={event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || revision.current === savedRevision.current) return;
+          event.preventDefault();
+          void flush().then(() => navigate('/bradford'), reportSaveError);
+        }}>
           <ArrowLeft size={16} />
         </Link>
         <input
@@ -410,6 +383,7 @@ export function BradfordEditor({ id }: { id: string }) {
           onChange={(e) => change({ ...detail, assay: { ...detail.assay, title: e.target.value } })}
         />
         <SaveStatus state={saveState} />
+        {saveState === 'failed' && <button className={btnCls} onClick={() => void flush().catch(reportSaveError)}>저장 다시 시도</button>}
         <input
           aria-label="실험일"
           type="date"

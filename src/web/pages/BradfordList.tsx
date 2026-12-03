@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { ArrowUpRight, Plus, TestTube } from 'lucide-react';
 import { STANDARD_PRESETS } from '../../shared/bradford';
 import { api } from '../api';
 import { Dialog, btnCls, inputCls, primaryBtnCls } from '../components/Dialog';
 import { useToast } from '../components/Toast';
-import { PageHeader } from '../components/Workbench';
+import { LoadError, PageHeader } from '../components/Workbench';
+import { useApiResource } from '../state/useApiResource';
 
 interface Item {
   id: string;
@@ -15,36 +16,35 @@ interface Item {
   r2: number | null;
 }
 export function BradfordList() {
-  const [items, setItems] = useState<Item[] | null>(null),
-    [open, setOpen] = useState(false),
+  const { data: items, error, loading, reload } = useApiResource<Item[]>('/api/bradford');
+  const [open, setOpen] = useState(false),
     [title, setTitle] = useState(''),
     [date, setDate] = useState(new Date().toISOString().slice(0, 10)),
     [preset, setPreset] = useState('standard'),
     [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [, navigate] = useLocation();
   const toast = useToast();
-  useEffect(() => {
-    api<Item[]>('/api/bradford')
-      .then(setItems)
-      .catch((e) => toast(e.message, { tone: 'error' }));
-  }, [toast]);
   async function create() {
+    if (loading || busyRef.current || !title.trim()) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const res = await api<{ assay: { id: string } }>('/api/bradford', { method: 'POST', json: { title, performedAt: date, preset } });
       navigate(`/bradford/${res.assay.id}`);
     } catch (e) {
       toast(e instanceof Error ? e.message : '생성에 실패했습니다', { tone: 'error' });
-    } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
   const start = () => {
+    if (loading || busyRef.current || open) return;
     setTitle(`정량 ${date}`);
     setOpen(true);
   };
   const newButton = (
-    <button className={primaryBtnCls} onClick={start}>
+    <button className={primaryBtnCls} disabled={loading || busy} onClick={start}>
       <Plus size={14} />새 정량 실험
     </button>
   );
@@ -79,7 +79,8 @@ export function BradfordList() {
           ))}
         </div>
       )}
-      {!items && <p className="text-[13px] text-fg-muted">정량 실험을 불러오는 중…</p>}
+      {error && <LoadError message={error} onRetry={reload} />}
+      {!items && loading && <p role="status" className="text-[13px] text-fg-muted">정량 실험을 불러오는 중…</p>}
       {items?.length === 0 && (
         <div className="workbench-panel px-8 py-14 text-center">
           <TestTube size={24} strokeWidth={1.3} className="mx-auto mb-3 text-fg-dim" />
@@ -92,29 +93,30 @@ export function BradfordList() {
         <Dialog
           title="정량 실험 만들기"
           onClose={() => setOpen(false)}
-          footer={
+          dismissible={!busy}
+          footer={(close) => (
             <>
-              <button className={btnCls} onClick={() => setOpen(false)}>
+              <button className={btnCls} disabled={busy} onClick={close}>
                 취소
               </button>
-              <button disabled={busy || !title.trim()} className={primaryBtnCls} onClick={create}>
+              <button disabled={loading || busy || !title.trim()} className={primaryBtnCls} onClick={create}>
                 만들기
               </button>
             </>
-          }
+          )}
         >
           <div className="space-y-3">
             <label className="block">
               <span className="mb-1 block text-[12px] font-medium text-fg-muted">제목</span>
-              <input autoFocus className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} />
+              <input autoFocus className={inputCls} disabled={busy} value={title} onChange={(e) => setTitle(e.target.value)} />
             </label>
             <label className="block">
               <span className="mb-1 block text-[12px] font-medium text-fg-muted">실험일</span>
-              <input className={`${inputCls} w-40`} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              <input className={`${inputCls} w-40`} type="date" disabled={busy} value={date} onChange={(e) => setDate(e.target.value)} />
             </label>
             <label className="block">
               <span className="mb-1 block text-[12px] font-medium text-fg-muted">표준 농도</span>
-              <select className={inputCls} value={preset} onChange={(e) => setPreset(e.target.value)}>
+              <select className={inputCls} disabled={busy} value={preset} onChange={(e) => setPreset(e.target.value)}>
                 {STANDARD_PRESETS.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label}

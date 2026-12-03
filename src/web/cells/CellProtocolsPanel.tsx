@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'wouter';
+import { useSearch } from 'wouter/use-browser-location';
 import { FileText, Folder, ListChecks, Plus } from 'lucide-react';
 import type { CellLineDto, ProfileDto } from '../../shared/cell-line';
 import { CULTURE_FIELDS } from '../../shared/culture';
@@ -15,6 +16,7 @@ import { useCopy, useToast } from '../components/Toast';
 import type { ProtocolDocument, ProtocolSummary } from '../pages/Protocols';
 import { fillProtocol, useCellProtocols } from './cell-protocols';
 import { CulturePlanGuide, MediumCalculator } from './CulturePlanGuide';
+import { cellDetailHref } from './detail-location';
 import { SourceRefDetails } from './SourceRefDetails';
 import './cell-protocols.css';
 
@@ -462,6 +464,7 @@ function PlanOverview({
   onOpenProtocol(id: string, edit: boolean): void;
   onChanged(): void;
 }) {
+  const search = useSearch();
   const [stage, setStage] = useState<PlanStage>('thaw');
   const active = profiles.find((p) => p.isActive) ?? null;
   return (
@@ -473,7 +476,7 @@ function PlanOverview({
             활성 조건: {active?.name ?? '없음'} · 단계별 조건과 근거는 배양 조건에서 편집합니다.
           </p>
         </div>
-        <Link className={btnCls} href={`/cells/${line.id}?tab=profiles${active ? `&profile=${active.id}` : ''}`}>
+        <Link className={btnCls} href={cellDetailHref(line.id, search, 'profiles', active ? { profile: active.id } : undefined)}>
           조건·근거 편집
         </Link>
       </header>

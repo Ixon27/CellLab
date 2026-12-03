@@ -118,31 +118,21 @@ describe('재고와 배양 계보', () => {
     db.prepare(
       'INSERT INTO culture_profiles(id,cell_line_id,name,origin,fields,is_active,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)',
     ).run('profile', 'hela', '활성', 'manual', JSON.stringify({ medium_change_days: 2 }), now(), now());
-    db.prepare('INSERT INTO bradford_assays(id,title,performed_at,data,created_at,updated_at) VALUES(?,?,?,?,?,?)').run(
-      'assay',
-      '정량',
-      at,
-      '{}',
-      now(),
-      now(),
-    );
-    db.prepare('INSERT INTO western_runs(id,title,performed_at,status,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?)').run(
-      'western',
-      '실험',
-      at,
-      'planned',
-      '{}',
-      now(),
-      now(),
-    );
+    const addAssay = db.prepare('INSERT INTO bradford_assays(id,title,performed_at,data,created_at,updated_at) VALUES(?,?,?,?,?,?)');
+    const addRun = db.prepare('INSERT INTO western_runs(id,title,performed_at,status,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?)');
+    for (const [suffix, created] of [['-older', '2026-10-01T07:00:00Z'], ['', '2026-10-01T08:00:00Z']]) {
+      addAssay.run(`assay${suffix}`, '정량', at, '{}', created, created);
+      addRun.run(`western${suffix}`, '실험', at, 'planned', '{}', created, created);
+    }
     const dashboard = (await (await app.request('/api/dashboard')).json()) as {
       activeCultures: { feedOverdue: boolean; overPassage: boolean }[];
-      lowStock: { vialsRemaining: number }[];
+      lowStock: { lotId: string; lineId: string; vialsRemaining: number }[];
       recentBradford: { id: string }[];
       recentWestern: { id: string }[];
     };
     expect(dashboard.activeCultures.some((c) => c.feedOverdue && c.overPassage)).toBe(true);
     expect(dashboard.lowStock.every((l) => l.vialsRemaining <= 2)).toBe(true);
+    expect(dashboard.lowStock).toContainEqual(expect.objectContaining({ lotId: lot.id, lineId: 'hela' }));
     expect(dashboard.recentBradford[0].id).toBe('assay');
     expect(dashboard.recentWestern[0].id).toBe('western');
   });

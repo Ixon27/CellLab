@@ -14,6 +14,15 @@ export function PageHeader({ eyebrow, title, note, actions }: { eyebrow?: string
   );
 }
 
+export function LoadError({ message, onRetry }: { message: string; onRetry(): void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-3 py-2 text-[13px] text-danger">
+      <span>{message}</span>
+      <button type="button" className="text-accent underline" onClick={onRetry}>다시 시도</button>
+    </div>
+  );
+}
+
 export type SaveState = 'saved' | 'pending' | 'saving' | 'failed';
 const saveLabels: Record<SaveState, string> = { saved: '저장됨', pending: '저장 대기…', saving: '저장 중…', failed: '저장 실패' };
 

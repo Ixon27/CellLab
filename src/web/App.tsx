@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, Route, Switch, useLocation, useSearch } from 'wouter';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, Route, Switch, useLocation } from 'wouter';
 import {
   BookOpen,
   FlaskConical,
@@ -22,11 +22,13 @@ import { api } from './api';
 import type { Settings } from './types';
 import type { CellLineListItem, CellLineDetailDto } from '../shared/cell-line';
 import { AiPicker } from './components/AiPicker';
-import { iconBtnCls } from './components/Dialog';
+import { btnCls, iconBtnCls } from './components/Dialog';
 import { OnboardingDialog } from './components/OnboardingDialog';
 import { SettingsDialog } from './components/SettingsDialog';
 import { isMac, SETTINGS_SHORTCUT } from './labels';
 import { toggleTheme, useResolvedTheme } from './state/theme';
+import { cellHref, isCellLibrary, useCellSearch } from './state/cellLibraryNavigation';
+import { useApiResource } from './state/useApiResource';
 import { ToastProvider } from './components/Toast';
 import { Catalog } from './pages/Catalog';
 import { CellLines } from './pages/CellLines';
@@ -52,6 +54,8 @@ function ThemeToggle() {
 
 function Header({ onToggleSidebar }: { onToggleSidebar(): void }) {
   const [location] = useLocation();
+  const search = useCellSearch();
+  const q = /^\/cells(?:\/|$)/i.test(location) ? search.get('q') ?? '' : '';
   const section = NAV.find((item) => item.href !== '/' && location.startsWith(item.href))?.label ?? '대시보드';
   const [settingsOpen, setSettingsOpen] = useState(false);
   useEffect(() => window.cellLabDesktop?.onOpenSettings(() => setSettingsOpen(true)), []);
@@ -73,7 +77,13 @@ function Header({ onToggleSidebar }: { onToggleSidebar(): void }) {
         <button className={iconBtnCls} aria-label="사이드바 전환" title="사이드바 전환" onClick={onToggleSidebar}>
           <PanelLeft size={16} />
         </button>
-        <Link href="/cells" className={iconBtnCls} aria-label="세포주 검색" title="세포주 검색">
+        <Link
+          href={cellHref('/cells', q, { focus: 'search' })}
+          replace={isCellLibrary(location)}
+          className={iconBtnCls}
+          aria-label="세포주 검색"
+          title="세포주 검색"
+        >
           <Search size={15} />
         </Link>
       </div>
@@ -110,49 +120,54 @@ const NAV = [
   { href: '/lab-products', label: '실험 용품', Icon: Package },
 ] as const;
 
+function SidebarLineCultures({ lineId, nodeId, q }: { lineId: string; nodeId: string | null; q: string }) {
+  const { data: detail, error, loading, reload } = useApiResource<CellLineDetailDto>(`/api/cell-lines/${lineId}`);
+  return (
+    <div className="cell-project-children">
+      {detail?.cultures.map((culture) => (
+        <Link
+          key={culture.id}
+          className="workbench-nav"
+          aria-current={nodeId === culture.id ? 'page' : undefined}
+          href={cellHref(`/cells/${lineId}`, q, { tab: 'lineage', node: culture.id })}
+        >
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${culture.status === 'active' ? 'bg-success' : 'bg-line-strong'}`} />
+          <span className="min-w-0 flex-1 truncate">{culture.label}</span>
+          <span className="text-[10px] text-fg-dim">P{culture.passage}</span>
+        </Link>
+      ))}
+      {loading && !detail && <p className="cell-tree-message" role="status">배양 불러오는 중…</p>}
+      {error && (
+        <p className="cell-tree-message" role="alert">
+          배양을 불러오지 못했습니다. <button type="button" className="underline" onClick={reload}>다시 시도</button>
+        </p>
+      )}
+      {!error && detail && !detail.cultures.length && <p className="cell-tree-message">등록된 배양 없음</p>}
+    </div>
+  );
+}
+
 function Sidebar() {
   const [location] = useLocation();
-  const search = useSearch();
-  const focusedCulture = new URLSearchParams(search).get('node');
-  const [lines, setLines] = useState<CellLineListItem[]>([]);
-  const [error, setError] = useState(false);
-  const selectedLine = location.match(/^\/cells\/([^/?]+)/)?.[1] ?? null;
-  const [expanded, setExpanded] = useState<string | null>(selectedLine);
-  const [detail, setDetail] = useState<CellLineDetailDto | null>(null);
-  const [detailError, setDetailError] = useState(false);
-  useEffect(() => setExpanded(selectedLine), [selectedLine]);
+  const search = useCellSearch();
+  const selectedLine = location.match(/^\/cells\/([^/]+)\/?$/i)?.[1] ?? null;
+  const inLibrary = isCellLibrary(location);
+  const q = inLibrary || selectedLine ? search.get('q') ?? '' : '';
+  const libraryHref = cellHref('/cells', q);
+  const focusedCulture = search.get('node');
+  const { data: lines, error, loading, reload } = useApiResource<CellLineListItem[]>('/api/cell-lines');
+  const previousLocation = useRef(location);
   useEffect(() => {
-    setDetail(null);
-    setDetailError(false);
-    if (!expanded) return;
-    let alive = true;
-    void api<CellLineDetailDto>(`/api/cell-lines/${expanded}`)
-      .then((value) => {
-        if (alive) setDetail(value);
-      })
-      .catch(() => {
-        if (alive) setDetailError(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [expanded, location]);
-  useEffect(() => {
-    let alive = true;
-    void api<CellLineListItem[]>('/api/cell-lines')
-      .then((rows) => {
-        if (alive) {
-          setLines(rows);
-          setError(false);
-        }
-      })
-      .catch(() => {
-        if (alive) setError(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [location]);
+    if (previousLocation.current === location) return;
+    previousLocation.current = location;
+    reload();
+  }, [location, reload]);
+
+  const [disclosure, setDisclosure] = useState({ selection: selectedLine, lineId: selectedLine });
+  const expanded = disclosure.selection === selectedLine ? disclosure.lineId : selectedLine;
+  if (disclosure.selection !== selectedLine) {
+    setDisclosure({ selection: selectedLine, lineId: selectedLine });
+  }
   return (
     <aside className="workbench-sidebar cell-shell-sidebar flex shrink-0 flex-col" aria-label="실험실 탐색">
       <div className="cell-local-status" title="데이터는 이 기기에 저장됩니다">
@@ -167,7 +182,8 @@ function Sidebar() {
         {NAV.slice(0, 4).map(({ href, label, Icon }) => (
           <Link
             key={href}
-            href={href}
+            href={href === '/cells' ? libraryHref : href}
+            replace={href === '/cells' && inLibrary}
             title={label}
             aria-label={label}
             aria-current={(href === '/' ? location === '/' : location.startsWith(href)) ? 'page' : undefined}
@@ -179,50 +195,40 @@ function Sidebar() {
       <div className="mt-6 min-h-0 flex-1 overflow-y-auto px-2.5">
         <div className="mb-1.5 flex items-center justify-between px-2.5">
           <p className="workbench-eyebrow">세포주</p>
-          <Link href="/cells" className="text-fg-muted hover:text-fg" aria-label="세포주 관리" title="세포주 관리">
+          <Link
+            href={cellHref('/cells', q, { action: 'register' })}
+            replace={inLibrary}
+            className="text-fg-muted hover:text-fg"
+            aria-label="세포주 등록"
+            title="세포주 등록"
+          >
             <Plus size={14} />
           </Link>
         </div>
-        {lines.map((line) => (
+        {lines?.map((line) => (
           <div key={line.id}>
             <div className="cell-project-row">
               <button
                 className="cell-project-disclosure"
                 aria-label={`${line.name} 배양 ${expanded === line.id ? '접기' : '펼치기'}`}
                 aria-expanded={expanded === line.id}
-                onClick={() => setExpanded((current) => (current === line.id ? null : line.id))}
+                onClick={() => setDisclosure({ selection: selectedLine, lineId: expanded === line.id ? null : line.id })}
               >
                 <ChevronRight size={12} style={{ transform: expanded === line.id ? 'rotate(90deg)' : undefined }} />
               </button>
-              <Link href={`/cells/${line.id}`} className="workbench-nav" aria-current={selectedLine === line.id ? 'page' : undefined}>
+              <Link href={cellHref(`/cells/${line.id}`, q)} className="workbench-nav" aria-current={selectedLine === line.id ? 'page' : undefined}>
                 <Folder size={15} strokeWidth={1.6} />
                 <span className="min-w-0 flex-1 truncate">{line.name}</span>
                 <span className="text-[11px] tabular-nums text-fg-dim">{line.activeCultures}</span>
               </Link>
             </div>
             {expanded === line.id && (
-              <div className="cell-project-children">
-                {detail?.cultures.map((culture) => (
-                  <Link
-                    key={culture.id}
-                    className="workbench-nav"
-                    aria-current={focusedCulture === culture.id ? 'page' : undefined}
-                    href={`/cells/${line.id}?tab=lineage&node=${encodeURIComponent(culture.id)}`}
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${culture.status === 'active' ? 'bg-success' : 'bg-line-strong'}`}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{culture.label}</span>
-                    <span className="text-[10px] text-fg-dim">P{culture.passage}</span>
-                  </Link>
-                ))}
-                {!detail && <p className="cell-tree-message">{detailError ? '배양을 불러오지 못했습니다' : '배양 불러오는 중…'}</p>}
-                {detail && !detail.cultures.length && <p className="cell-tree-message">등록된 배양 없음</p>}
-              </div>
+              <SidebarLineCultures key={location} lineId={line.id} nodeId={selectedLine === line.id ? focusedCulture : null} q={q} />
             )}
           </div>
         ))}
-        {!lines.length && !error && (
+        {loading && !lines && <p className="px-2.5 pt-1 text-[12px] text-fg-dim" role="status">세포주 불러오는 중…</p>}
+        {lines?.length === 0 && !error && (
           <p className="px-2.5 pt-1 text-[12px] leading-relaxed text-fg-dim">
             세포주를 등록하면
             <br />
@@ -230,9 +236,9 @@ function Sidebar() {
           </p>
         )}
         {error && (
-          <Link href="/cells" className="block px-2.5 text-[12px] text-warning">
-            목록을 불러오지 못했습니다. 세포주 열기
-          </Link>
+          <p className="px-2.5 text-[12px] text-warning" role="alert">
+            목록을 불러오지 못했습니다. <button type="button" className="underline" onClick={reload}>다시 시도</button>
+          </p>
         )}
       </div>
       <nav aria-label="실험실 자료" className="space-y-0.5 border-t border-line px-2.5 py-3">
@@ -293,15 +299,15 @@ export function App() {
               <Route path="/cells">
                 <CellLines />
               </Route>
-              <Route path="/cells/:id">{(params) => <CellLineDetail id={params.id} />}</Route>
+              <Route path="/cells/:id">{(params) => <CellLineDetail key={params.id} id={params.id} />}</Route>
               <Route path="/bradford">
                 <BradfordList />
               </Route>
-              <Route path="/bradford/:id">{(params) => <BradfordEditor id={params.id} />}</Route>
+              <Route path="/bradford/:id">{(params) => <BradfordEditor key={params.id} id={params.id} />}</Route>
               <Route path="/protocols">
                 <Protocols />
               </Route>
-              <Route path="/protocols/:id">{(params) => <ProtocolDetail id={params.id} />}</Route>
+              <Route path="/protocols/:id">{(params) => <ProtocolDetail key={params.id} id={params.id} />}</Route>
               <Route path="/western">
                 <WesternList />
               </Route>
@@ -310,7 +316,10 @@ export function App() {
                 <Dashboard />
               </Route>
               <Route>
-                <div className="p-8 text-fg-muted">없는 페이지입니다.</div>
+                <div className="p-8 text-fg-muted">
+                  <p className="mb-3">없는 페이지입니다.</p>
+                  <Link href="/" className={btnCls}>대시보드로 돌아가기</Link>
+                </div>
               </Route>
             </Switch>
           </main>
