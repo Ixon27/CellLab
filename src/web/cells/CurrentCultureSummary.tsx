@@ -121,14 +121,15 @@ export function CurrentCultureSummary({ detail }: { detail: CellLineDetailDto })
       setJournal(null);
       return;
     }
-    let alive = true;
+    const controller = new AbortController();
     setJournal((prev) => (prev?.cultureId === cultureId ? prev : { cultureId, logs: [], loaded: false, failed: false }));
-    api<SummaryLog[]>(`/api/cell-lines/${lineId}/logs?cultureId=${encodeURIComponent(cultureId)}`)
-      .then((logs) => alive && setJournal({ cultureId, logs, loaded: true, failed: false }))
-      .catch(() => alive && setJournal((prev) => (prev?.cultureId === cultureId ? { ...prev, failed: true } : prev)));
-    return () => {
-      alive = false;
-    };
+    api<SummaryLog[]>(`/api/cell-lines/${lineId}/logs?cultureId=${encodeURIComponent(cultureId)}`, { signal: controller.signal })
+      .then((logs) => {
+        if (!controller.signal.aborted) setJournal({ cultureId, logs, loaded: true, failed: false });
+      }, () => {
+        if (!controller.signal.aborted) setJournal((prev) => (prev?.cultureId === cultureId ? { ...prev, failed: true } : prev));
+      });
+    return () => controller.abort();
   }, [lineId, cultureId, detail]);
 
   // A journal that is not loaded is never presented as "no record".

@@ -309,6 +309,38 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
       {logsError && <LoadError message={`기록: ${logsError}`} onRetry={reloadLogs} />}
       {((graphLoading && !graphData) || (logsLoading && !logsData)) && <p role="status" className="cell-empty">계보·기록을 불러오는 중…</p>}
       <div className="cell-workspace-columns">
+        <div className="cell-workspace-side">
+          <QuickRecord
+            line={line}
+            cultures={cultures}
+            lots={lots}
+            profiles={profiles}
+            selected={selected}
+            selectedPlate={selectedPlate}
+            onSelect={selectNode}
+            onSaved={changed}
+            onReceive={() => setDialog('culture')}
+          />
+          {lot || culture ? (
+            <div ref={selectedDetails}>
+              <NodeDrawer
+                key={selected}
+                ws={ws}
+                lot={lot}
+                culture={culture}
+                selectedPlate={selectedPlate}
+                onSelect={selectNode}
+                onClose={() => selectNode(null)}
+                onChanged={changed}
+              />
+            </div>
+          ) : (
+            <section className="workbench-panel cell-selection">
+              <h3>선택한 배양</h3>
+              <p className="cell-empty">계보 또는 기록표에서 배양을 선택하세요.</p>
+            </section>
+          )}
+        </div>
         <div className="cell-workspace-main">
           <section className="workbench-panel cell-ws-graph">
             <div className="cell-panel-heading">
@@ -436,42 +468,10 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             </div>
             {logsData && !daily.length && (
               <p className="cell-empty">
-                {logs.length ? '필터에 맞는 기록이 없습니다.' : '아직 기록이 없습니다. 오른쪽에서 오늘의 기록을 남기세요.'}
+                {logs.length ? '필터에 맞는 기록이 없습니다.' : '아직 기록이 없습니다. ‘오늘의 기록’에서 첫 기록을 남기세요.'}
               </p>
             )}
           </section>
-        </div>
-        <div className="cell-workspace-side">
-          <QuickRecord
-            line={line}
-            cultures={cultures}
-            lots={lots}
-            profiles={profiles}
-            selected={selected}
-            selectedPlate={selectedPlate}
-            onSelect={selectNode}
-            onSaved={changed}
-            onReceive={() => setDialog('culture')}
-          />
-          {lot || culture ? (
-            <div ref={selectedDetails}>
-              <NodeDrawer
-                key={selected}
-                ws={ws}
-                lot={lot}
-                culture={culture}
-                selectedPlate={selectedPlate}
-                onSelect={selectNode}
-                onClose={() => selectNode(null)}
-                onChanged={changed}
-              />
-            </div>
-          ) : (
-            <section className="workbench-panel cell-selection">
-              <h3>선택한 배양</h3>
-              <p className="cell-empty">계보 또는 기록표에서 배양을 선택하세요.</p>
-            </section>
-          )}
         </div>
       </div>
       <section className="workbench-panel">

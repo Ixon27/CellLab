@@ -1,4 +1,4 @@
-import { ChevronLeft } from 'lucide-react';
+import { ChevronDown, ChevronLeft } from 'lucide-react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useSearch } from 'wouter/use-browser-location';
@@ -58,6 +58,7 @@ export function CellLineDetail({ id }: { id: string }) {
   );
   const [deleting, setDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState<Mutation | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -175,6 +176,9 @@ export function CellLineDetail({ id }: { id: string }) {
             <span>보관 바이알{detail.lots.some((l) => l.vialsRemaining > 0) ? '' : ' · 없음'}</span>
           </div>
           <div className="cell-detail-actions">
+            <button type="button" className={btnCls} aria-expanded={summaryOpen} aria-controls="cell-culture-summary" onClick={() => setSummaryOpen(open => !open)}>
+              조건 요약 <ChevronDown size={14} aria-hidden className={summaryOpen ? 'rotate-180' : undefined} />
+            </button>
             <button className={btnCls} onClick={() => setExporting(true)}>
               실험노트 내보내기
             </button>
@@ -183,7 +187,9 @@ export function CellLineDetail({ id }: { id: string }) {
       </header>
       {error && <LoadError message={error} onRetry={reload} />}
       {detail.line.caution && <div className="rounded-lg bg-danger-soft p-3 text-danger">{detail.line.caution}</div>}
-      <CurrentCultureSummary key={detail.line.id} detail={detail} />
+      <div id="cell-culture-summary" hidden={!summaryOpen}>
+        {summaryOpen && <CurrentCultureSummary detail={detail} />}
+      </div>
       <nav className="cell-detail-tabs" aria-label="세포주 보기">
         {tabs.map(([key, label]) => (
           <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => { if (tab !== key) selectTab(key); }}>

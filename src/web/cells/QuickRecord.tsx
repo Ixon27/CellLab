@@ -86,8 +86,8 @@ export function QuickRecord({
     onClose: () => setAction(null),
   };
   return (
-    <section className="workbench-panel cell-quick">
-      <h3>오늘의 기록</h3>
+    <section className="workbench-panel cell-quick" aria-labelledby="cell-daily-record-heading">
+      <h3 id="cell-daily-record-heading">오늘의 기록</h3>
       <Field label="배양 / 바이알">
         <select className={inputCls} value={selected ?? ''} onChange={(e) => onSelect(e.target.value)}>
           <option value="">대상을 선택하세요</option>
@@ -214,7 +214,7 @@ export function QuickRecord({
           <p className="cell-help">
             {type === 'thaw'
               ? lot && lot.vialsRemaining === 0
-                ? '남은 바이알이 없습니다. 이 stock에서 해동한 배양과 해동 기록은 오른쪽 선택 패널에서 언제든 수정·취소할 수 있습니다.'
+                ? '남은 바이알이 없습니다. 이 stock에서 해동한 배양과 해동 기록은 선택 패널에서 수정·취소할 수 있습니다.'
                 : '남은 바이알이 있는 stock을 선택하세요.'
               : culture
                 ? '종료된 배양입니다. 활성 배양이 없어 새 작업을 기록할 수 없습니다.'

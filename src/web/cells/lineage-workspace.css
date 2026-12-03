@@ -229,7 +229,7 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 }
 .cell-workspace-columns {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(300px, 24vw, 360px);
+  grid-template-columns: clamp(300px, 27vw, 380px) minmax(0, 1fr);
   align-items: start;
   gap: 16px;
 }
@@ -1147,15 +1147,7 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   .cell-workspace-columns {
     grid-template-columns: minmax(0, 1fr);
   }
-  /* One column: the selection sits right under the graph that picks it, the journal follows. */
-  .cell-workspace-main {
-    display: contents;
-  }
-  .cell-ws-graph {
-    order: 1;
-  }
   .cell-workspace-side {
-    order: 2;
     position: static;
     max-height: none;
     margin: 0;
@@ -1163,9 +1155,6 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
     overflow: visible;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
-  }
-  .cell-ws-journal {
-    order: 3;
   }
   .cell-detail-page {
     padding: 18px;
