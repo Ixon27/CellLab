@@ -1,12 +1,55 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <rect x="64" y="64" width="896" height="896" rx="200" fill="#0f6e74"/>
-  <!-- Erlenmeyer flask -->
-  <path d="M412 238 h200 v40 h-28 v170 l176 286 c26 42 -4 96 -54 96 H318 c-50 0 -80 -54 -54 -96 l176 -286 V278 h-28 z" fill="#e8f6f5"/>
-  <!-- medium level -->
-  <path d="M358 606 h308 l88 142 c12 20 -2 46 -26 46 H296 c-24 0 -38 -26 -26 -46 z" fill="#7fd1c9"/>
-  <!-- two cells -->
-  <circle cx="452" cy="700" r="50" fill="#0f6e74"/>
-  <circle cx="452" cy="700" r="18" fill="#e8f6f5"/>
-  <circle cx="588" cy="676" r="38" fill="#0f6e74"/>
-  <circle cx="588" cy="676" r="14" fill="#e8f6f5"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256" role="img">
+  <title>CellLab · 유리 플라스크</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.72" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#409994"/>
+      <stop offset=".53" stop-color="#177674"/>
+      <stop offset="1" stop-color="#105357"/>
+    </linearGradient>
+    <linearGradient id="wall" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fcfff9"/>
+      <stop offset=".48" stop-color="#d9f2ec"/>
+      <stop offset="1" stop-color="#a5d7cf"/>
+    </linearGradient>
+    <linearGradient id="well" x1="0" y1="0" x2="1" y2=".35">
+      <stop stop-color="#d4ede5"/>
+      <stop offset=".43" stop-color="#f1f8ef"/>
+      <stop offset="1" stop-color="#cae7de"/>
+    </linearGradient>
+    <linearGradient id="liquid" x1="0" y1="0" x2=".3" y2="1">
+      <stop stop-color="#90d8c0"/>
+      <stop offset="1" stop-color="#57b8a8"/>
+    </linearGradient>
+    <linearGradient id="lip" x1="0" y1="0" x2=".05" y2="1">
+      <stop stop-color="#fcfff8"/>
+      <stop offset=".62" stop-color="#ddf3e9"/>
+      <stop offset="1" stop-color="#99c9c3"/>
+    </linearGradient>
+    <clipPath id="flask-cavity">
+      <path d="M113 65H136V103C136 110 138 115 142 121L178 179C184 188 182 197 170 197H85C76 197 71 194 72 188C72 185 73 182 75 179L110 119C112 115 113 109 113 103Z"/>
+    </clipPath>
+  </defs>
+  <g id="enamel">
+    <path d="M88 20H168C192 20 204 21 215 28C225 34 232 44 234 56C236 65 236 75 236 88V168C236 192 235 204 228 215C222 225 212 232 200 234C191 236 181 236 168 236H88C64 236 52 235 41 228C31 222 24 212 22 200C20 191 20 181 20 168V88C20 64 21 52 28 41C34 31 44 24 56 22C65 20 75 20 88 20Z" fill="url(#tile)"/>
+  </g>
+  <g id="flask" transform="translate(1 0)">
+    <path d="M106 57H143V102C143 107 145 111 148 116L184 174C192 186 191 195 184 201C181 204 176 206 168 206H86C76 206 69 204 65 197C61 191 63 184 67 176L102 116C105 111 106 106 106 101Z" transform="translate(0 3)" fill="#073f49" opacity=".38"/>
+    <path d="M106 57H143V102C143 107 145 111 148 116L184 174C192 186 191 195 184 201C181 204 176 206 168 206H86C76 206 69 204 65 197C61 191 63 184 67 176L102 116C105 111 106 106 106 101Z" fill="url(#wall)"/>
+    <path d="M113 65H136V103C136 110 138 115 142 121L178 179C184 188 182 197 170 197H85C76 197 71 194 72 188C72 185 73 182 75 179L110 119C112 115 113 109 113 103Z" fill="url(#well)"/>
+    <g clip-path="url(#flask-cavity)">
+      <path d="M66 145C91 131 108 140 127 145C147 151 159 153 187 137V202H65Z" fill="#43a695"/>
+      <path d="M65 154C89 139 110 155 132 150C151 146 166 133 190 143V202H65Z" fill="url(#liquid)"/>
+      <path d="M74 151C95 142 110 154 132 150C145 147 153 141 165 139" fill="none" stroke="#d0f4dd" opacity=".85" stroke-width="2" stroke-linecap="round"/>
+      <g id="specimens">
+        <path d="M94 172C95 163 102 157 111 158C121 159 126 166 124 175C122 184 114 189 105 187C98 186 92 181 94 172Z" fill="#227d7b"/>
+        <ellipse cx="109" cy="172" rx="5.1" ry="5.8" transform="rotate(22 109 172)" fill="#bdebd4"/>
+        <path d="M139 166C140 160 145 156 151 157C158 158 161 163 159 169C157 175 152 179 145 177C140 175 137 172 139 166Z" fill="#287e7b"/>
+        <circle cx="149.3" cy="166.5" r="3.8" fill="#c9efda"/>
+      </g>
+    </g>
+    <path d="M111 73V102C111 109 109 115 106 120L88 152" fill="none" stroke="#fffdf3" stroke-width="2.9" stroke-linecap="round" opacity=".86"/>
+    <path d="M77 195C79 199 83 200 90 200H167" fill="none" stroke="#f1fcf2" stroke-width="2.5" stroke-linecap="round" opacity=".85"/>
+    <path d="M104 54H145C148 54 150 56 150 60C150 64 148 66.5 144 66.5H105C101 66.5 99 64 99 60C99 56 101 54 104 54Z" fill="url(#lip)"/>
+    <path d="M106 57H143" stroke="#fffef6" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
 </svg>
