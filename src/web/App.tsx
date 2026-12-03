@@ -52,7 +52,8 @@ function ThemeToggle() {
   );
 }
 
-function Header({ onToggleSidebar }: { onToggleSidebar(): void }) {
+function Header({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onToggleSidebar(): void }) {
+  const sidebarAction = sidebarOpen ? '사이드바 접기' : '사이드바 펼치기';
   const [location] = useLocation();
   const search = useCellSearch();
   const q = /^\/cells(?:\/|$)/i.test(location) ? search.get('q') ?? '' : '';
@@ -74,8 +75,9 @@ function Header({ onToggleSidebar }: { onToggleSidebar(): void }) {
   return (
     <header className="app-header ghost-titlebar app-drag relative z-40 flex shrink-0 items-center">
       <div className="cell-titlebar-tools ghost-titlebar-side">
-        <button className={iconBtnCls} aria-label="사이드바 전환" title="사이드바 전환" onClick={onToggleSidebar}>
-          <PanelLeft size={16} />
+        <button type="button" className={iconBtnCls} aria-label={sidebarAction} title={sidebarAction}
+          aria-expanded={sidebarOpen} aria-controls="cell-sidebar" onClick={onToggleSidebar}>
+          <PanelLeft size={16} aria-hidden />
         </button>
         <Link
           href={cellHref('/cells', q, { focus: 'search' })}
@@ -110,15 +112,18 @@ function Header({ onToggleSidebar }: { onToggleSidebar(): void }) {
   );
 }
 
-const NAV = [
+const MAIN_NAV = [
   { href: '/', label: '대시보드', Icon: LayoutDashboard },
   { href: '/cells', label: '세포주', Icon: FlaskConical },
   { href: '/bradford', label: 'Bradford', Icon: TestTube },
   { href: '/western', label: 'Western blot', Icon: Rows3 },
+] as const;
+const RESOURCE_NAV = [
   { href: '/protocols', label: '프로토콜', Icon: BookOpen },
   { href: '/catalog', label: '선택 목록', Icon: ListChecks },
   { href: '/lab-products', label: '실험 용품', Icon: Package },
 ] as const;
+const NAV = [...MAIN_NAV, ...RESOURCE_NAV];
 
 function SidebarLineCultures({ lineId, nodeId, q }: { lineId: string; nodeId: string | null; q: string }) {
   const { data: detail, error, loading, reload } = useApiResource<CellLineDetailDto>(`/api/cell-lines/${lineId}`);
@@ -147,7 +152,7 @@ function SidebarLineCultures({ lineId, nodeId, q }: { lineId: string; nodeId: st
   );
 }
 
-function Sidebar() {
+function Sidebar({ open }: { open: boolean }) {
   const [location] = useLocation();
   const search = useCellSearch();
   const selectedLine = location.match(/^\/cells\/([^/]+)\/?$/i)?.[1] ?? null;
@@ -156,43 +161,38 @@ function Sidebar() {
   const libraryHref = cellHref('/cells', q);
   const focusedCulture = search.get('node');
   const { data: lines, error, loading, reload } = useApiResource<CellLineListItem[]>('/api/cell-lines');
-  const previousLocation = useRef(location);
+  const previousLocation = useRef<string | null>(location);
   useEffect(() => {
+    if (!open) {
+      previousLocation.current = null;
+      return;
+    }
     if (previousLocation.current === location) return;
     previousLocation.current = location;
     reload();
-  }, [location, reload]);
+  }, [open, location, reload]);
 
   const [disclosure, setDisclosure] = useState({ selection: selectedLine, lineId: selectedLine });
   const expanded = disclosure.selection === selectedLine ? disclosure.lineId : selectedLine;
   if (disclosure.selection !== selectedLine) {
     setDisclosure({ selection: selectedLine, lineId: selectedLine });
   }
+  const navLink = ({ href, label, Icon }: (typeof NAV)[number]) => {
+    const current = location === href ? 'page' : href !== '/' && location.startsWith(`${href}/`) ? 'location' : undefined;
+    return (
+      <Link key={href} href={href === '/cells' ? libraryHref : href} replace={href === '/cells' && inLibrary}
+        className="workbench-nav" aria-current={current} aria-label={open ? undefined : label} title={open ? undefined : label}>
+        <Icon size={16} strokeWidth={1.6} aria-hidden />
+        {open && label}
+      </Link>
+    );
+  };
   return (
-    <aside className="workbench-sidebar cell-shell-sidebar flex shrink-0 flex-col" aria-label="실험실 탐색">
-      <div className="cell-local-status" title="데이터는 이 기기에 저장됩니다">
-        <span>
-          <Laptop size={14} /> Local
-        </span>
-        <span className="cell-local-saved">
-          <i /> 이 기기에 저장됨
-        </span>
-      </div>
-      <nav aria-label="주 메뉴" className="cell-nav-shortcuts">
-        {NAV.slice(0, 4).map(({ href, label, Icon }) => (
-          <Link
-            key={href}
-            href={href === '/cells' ? libraryHref : href}
-            replace={href === '/cells' && inLibrary}
-            title={label}
-            aria-label={label}
-            aria-current={(href === '/' ? location === '/' : location.startsWith(href)) ? 'page' : undefined}
-          >
-            <Icon size={16} strokeWidth={1.6} />
-          </Link>
-        ))}
+    <aside id="cell-sidebar" className="workbench-sidebar cell-shell-sidebar flex shrink-0 flex-col" aria-label="실험실 탐색">
+      <nav aria-label="주 메뉴" className="cell-sidebar-nav">
+        {MAIN_NAV.map(navLink)}
       </nav>
-      <div className="mt-6 min-h-0 flex-1 overflow-y-auto px-2.5">
+      {open && <div className="min-h-0 flex-1 overflow-y-auto border-t border-line px-2.5 py-3">
         <div className="mb-1.5 flex items-center justify-between px-2.5">
           <p className="workbench-eyebrow">세포주</p>
           <Link
@@ -240,19 +240,15 @@ function Sidebar() {
             목록을 불러오지 못했습니다. <button type="button" className="underline" onClick={reload}>다시 시도</button>
           </p>
         )}
-      </div>
-      <nav aria-label="실험실 자료" className="space-y-0.5 border-t border-line px-2.5 py-3">
-        <p className="workbench-eyebrow px-2.5 pb-1.5">자료</p>
-        {NAV.slice(4).map(({ href, label, Icon }) => (
-          <Link key={href} href={href} className="workbench-nav" aria-current={location.startsWith(href) ? 'page' : undefined}>
-            <Icon size={15} strokeWidth={1.6} aria-hidden />
-            {label}
-          </Link>
-        ))}
+      </div>}
+      <nav aria-label="실험실 자료" className="cell-sidebar-nav mt-auto border-t border-line">
+        {open && <p className="workbench-eyebrow px-2.5 pb-1">자료</p>}
+        {RESOURCE_NAV.map(navLink)}
       </nav>
-      <div className="flex items-center gap-2 border-t border-line px-5 py-3 text-[11px] text-fg-dim">
-        <span className="h-1 w-1 rounded-full bg-success" /> 이 기기에 저장됨
-      </div>
+      <p className="cell-sidebar-storage" title={open ? undefined : '저장 위치: 이 기기'}>
+        <Laptop size={14} aria-hidden />
+        <span className={open ? undefined : 'sr-only'}>저장 위치: 이 기기</span>
+      </p>
     </aside>
   );
 }
@@ -276,8 +272,8 @@ export function App() {
   }, [loadSetup]);
   return (
     <ToastProvider>
-      <div className="ghost-shell flex h-full flex-col">
-        <Header onToggleSidebar={() => setSidebarOpen((open) => !open)} />
+      <div className="ghost-shell flex h-full flex-col" data-sidebar={sidebarOpen ? 'expanded' : 'collapsed'}>
+        <Header sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen((open) => !open)} />
         {setupError && (
           <div role="alert" className="border-b border-danger/30 bg-danger-soft px-4 py-2 text-[13px] text-danger">
             {setupError}{' '}
@@ -287,7 +283,7 @@ export function App() {
           </div>
         )}
         <div className="flex min-h-0 flex-1">
-          {sidebarOpen && <Sidebar />}
+          <Sidebar open={sidebarOpen} />
           <main className="min-h-0 min-w-0 flex-1 overflow-auto">
             <Switch>
               <Route path="/lab-products">

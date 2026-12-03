@@ -35,61 +35,30 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   background: var(--pr-sidebar);
   border-right: 1px solid var(--pr-line);
 }
-.cell-local-status {
+.cell-sidebar-nav {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  padding: 12px 10px;
+}
+.cell-sidebar-storage {
+  flex: none;
   display: flex;
   align-items: center;
-  height: 32px;
-  margin: 9px 12px 0;
-  padding: 3px;
-  gap: 4px;
-  border-radius: 8px;
-  background: var(--pr-sunken);
-  box-shadow: inset 0 0 0 1px var(--pr-line);
+  gap: 8px;
+  padding: 11px 20px;
+  border-top: 1px solid var(--pr-line);
+  color: var(--pr-fg-muted);
   font-size: 11px;
 }
-.cell-local-status > span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
+.ghost-shell[data-sidebar='collapsed'] .cell-shell-sidebar {
+  width: 56px;
 }
-.cell-local-status > span:first-child {
-  background: var(--pr-surface);
-  border-radius: 6px;
-  box-shadow:
-    0 1px 2px #1828600f,
-    inset 0 0 0 1px var(--pr-line);
-}
-.cell-local-saved {
-  color: var(--pr-fg-muted);
-}
-.cell-local-saved i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--pr-success);
-}
-.cell-nav-shortcuts {
-  display: flex;
-  gap: 6px;
-  padding: 12px 18px 0;
-}
-.cell-nav-shortcuts a {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  color: var(--pr-fg-muted);
-}
-.cell-nav-shortcuts a:hover {
-  background: var(--pr-sunken);
-  color: var(--pr-fg);
-}
-.cell-nav-shortcuts a[aria-current='page'] {
-  background: var(--pr-surface);
-  color: var(--pr-accent);
-  box-shadow: inset 0 0 0 1px var(--pr-line);
+/* The macOS traffic lights and both title-bar tools need more room than the rail. */
+.ghost-shell[data-sidebar='collapsed'] .cell-titlebar-tools {
+  width: auto;
+  border-right: 0;
+  background: transparent;
 }
 .cell-shell-sidebar .workbench-eyebrow {
   font-size: 11px;
@@ -103,6 +72,30 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   gap: 8px;
   border-radius: 8px;
   font-size: 13px;
+}
+.cell-sidebar-nav .workbench-nav {
+  padding-inline: 10px;
+}
+.cell-sidebar-nav .workbench-nav[aria-current] {
+  border-color: var(--pr-line-strong);
+  background: var(--pr-surface);
+  color: var(--pr-fg);
+  font-weight: 500;
+}
+.cell-sidebar-nav [aria-current] svg {
+  color: var(--pr-accent);
+}
+[data-sidebar='collapsed'] .cell-sidebar-nav {
+  padding-inline: 8px;
+}
+[data-sidebar='collapsed'] .cell-sidebar-nav .workbench-nav {
+  justify-content: center;
+  height: 36px;
+  padding: 0;
+}
+[data-sidebar='collapsed'] .cell-sidebar-storage {
+  justify-content: center;
+  padding-inline: 0;
 }
 .cell-project-row {
   display: flex;
