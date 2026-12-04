@@ -143,6 +143,7 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   margin: 0 auto;
   padding: 22px 32px 56px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
 }
 .cell-detail-header {
@@ -661,14 +662,38 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   font-size: 13px;
   font-weight: 500;
 }
-.cell-log-filters {
+.cell-log-filter-toggle:is([aria-expanded='true'], [data-active]) {
+  border-color: var(--pr-line-strong);
+  background: var(--pr-sunken);
+}
+.cell-log-filters:not([hidden]),
+.cell-log-filter-chips {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 9px 12px;
 }
 .cell-log-filters select {
+  flex: 1 1 150px;
+  min-width: 0;
   max-width: 210px;
   font-size: 12px;
+}
+.cell-log-filter-chips .cell-log-filter-chip {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 26px;
+  gap: 5px;
+  color: var(--pr-fg);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cell-log-filter-chip:hover {
+  background: var(--pr-hover);
+}
+.cell-log-filter-chip svg {
+  flex: none;
 }
 .cell-quick,
 .cell-selection {

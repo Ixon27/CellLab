@@ -2,8 +2,8 @@ import dagre from '@dagrejs/dagre';
 import { Controls, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import type { Edge, Node, NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { FlaskConical, Plus, TestTube } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlaskConical, Plus, TestTube, X } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CellLineDetailDto, CellLineLogDto, LogDto, LotDto } from '../../shared/cell-line';
 import { splitConditionSnapshot } from '../../shared/culture-plan';
 import type { LineageGraph, LineageNode } from '../../shared/lineage';
@@ -31,6 +31,7 @@ const NODE_SIZE = { lineage: { width: 180, height: 82 }, plate: { width: 128, he
 const MIN_FIT_ZOOM = 0.8;
 const emptyGraph: LineageGraph = { nodes: [], edges: [] };
 const emptyLogs: CellLineLogDto[] = [];
+const journalLogTypes = Object.entries({ thaw: '해동', ...logLabels });
 function StockCard({ data, selected }: NodeProps<StockNode>) {
   const n = data.work;
   return (
@@ -158,6 +159,19 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
   const [expanded, setExpanded] = useState(() => new Set(selectedPlate !== undefined && selected ? [selected] : []));
   const [filterCulture, setFilterCulture] = useState('');
   const [filterType, setFilterType] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersId = useId();
+  const filterToggle = useRef<HTMLButtonElement>(null);
+  const cultureChip = useRef<HTMLButtonElement>(null);
+  const typeChip = useRef<HTMLButtonElement>(null);
+  const filteredCulture = filterCulture ? cultures.find((c) => c.id === filterCulture) : undefined;
+  // An undone operation can remove the selected culture from the available options.
+  if (filterCulture && !filteredCulture) setFilterCulture('');
+  const filterTypeLabel = filterType ? journalLogTypes.find(([key]) => key === filterType)?.[1] : undefined;
+  const closeFilters = () => {
+    filterToggle.current?.focus();
+    setFiltersOpen(false);
+  };
   const [dialog, setDialog] = useState<'lot' | 'culture' | null>(null);
   const [editingOperation, setEditingOperation] = useState<string | null>(null);
   const [thaw, setThaw] = useState<LotDto | null>(null);
@@ -298,7 +312,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
   const ws: LineageWorkspace = { line, profiles, cultures, lots, logs };
   const daily = logs.filter(
     (l) =>
-      (!filterCulture || l.cultureId === filterCulture) &&
+      (!filteredCulture || l.cultureId === filteredCulture.id) &&
       (!filterType || (filterType === 'thaw' ? l.operation === 'thaw' : l.type === filterType && !(filterType === 'note' && l.operation))),
   );
   const operationLog = logs.find((l) => l.id === editingOperation);
@@ -392,27 +406,81 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             </div>
           </section>
           <section className="workbench-panel cell-ws-journal">
-            <div className="cell-panel-heading">
-              <h3>날짜별 기록</h3>
-              <span>최신순 · {daily.length}건</span>
-            </div>
-            <div className="cell-log-filters">
-              <select aria-label="배양 필터" className={inputCls} value={filterCulture} onChange={(e) => setFilterCulture(e.target.value)}>
-                <option value="">모든 배양</option>
-                {cultures.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-              <select aria-label="기록 종류 필터" className={inputCls} value={filterType} onChange={(e) => setFilterType(e.target.value)}>
-                <option value="">모든 기록</option>
-                {Object.entries({ thaw: '해동', ...logLabels }).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+            <div
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape' || !filtersOpen || e.defaultPrevented) return;
+                e.preventDefault();
+                e.stopPropagation();
+                closeFilters();
+              }}
+            >
+              <div className="cell-panel-heading">
+                <h3>날짜별 기록</h3>
+                <span>최신순 · {daily.length}건</span>
+                <button
+                  ref={filterToggle}
+                  type="button"
+                  className={`${smallBtnCls} cell-log-filter-toggle`}
+                  aria-expanded={filtersOpen}
+                  aria-controls={filtersId}
+                  data-active={filteredCulture || filterTypeLabel ? '' : undefined}
+                  onClick={() => (filtersOpen ? closeFilters() : setFiltersOpen(true))}
+                >
+                  필터
+                </button>
+              </div>
+              <div className="cell-log-filters" id={filtersId} hidden={!filtersOpen}>
+                <select aria-label="배양 필터" className={inputCls} value={filterCulture} onChange={(e) => setFilterCulture(e.target.value)}>
+                  <option value="">모든 배양</option>
+                  {cultures.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <select aria-label="기록 종류 필터" className={inputCls} value={filterType} onChange={(e) => setFilterType(e.target.value)}>
+                  <option value="">모든 기록</option>
+                  {journalLogTypes.map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {(filteredCulture || filterTypeLabel) && (
+                <div className="cell-log-filter-chips">
+                  {filteredCulture && (
+                    <button
+                      ref={cultureChip}
+                      type="button"
+                      className="cell-chip cell-log-filter-chip"
+                      aria-label={`${filteredCulture.label} 해제`}
+                      onClick={() => {
+                        (typeChip.current ?? filterToggle.current)?.focus();
+                        setFilterCulture('');
+                      }}
+                    >
+                      <span>{filteredCulture.label}</span>
+                      <X size={12} aria-hidden />
+                    </button>
+                  )}
+                  {filterTypeLabel && (
+                    <button
+                      ref={typeChip}
+                      type="button"
+                      className="cell-chip cell-log-filter-chip"
+                      aria-label={`${filterTypeLabel} 기록 해제`}
+                      onClick={() => {
+                        (cultureChip.current ?? filterToggle.current)?.focus();
+                        setFilterType('');
+                      }}
+                    >
+                      <span>{filterTypeLabel} 기록</span>
+                      <X size={12} aria-hidden />
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             <div className="cell-table-scroll">
               <table className="cell-workspace-table cell-journal-table">

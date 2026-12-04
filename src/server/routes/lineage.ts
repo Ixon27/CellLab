@@ -4,6 +4,7 @@ import type { CultureRow, LogRow, LotRow } from '../cell-lines';
 import type { CultureProfileFields } from '../../shared/culture';
 import type { LogDto } from '../../shared/cell-line';
 import { PHOTO_MAX_BYTES } from '../../shared/culture-operations';
+import type { DashboardRecentExperiment } from '../../shared/dashboard';
 import { buildLineageGraph } from '../../shared/lineage';
 import { activeProfileRow, getLineRow, toCultureDtos, toLogDtos, toLotDtos } from '../cell-lines';
 import { db, now, parseJsonColumn } from '../db';
@@ -159,6 +160,9 @@ lineage.get('/cell-lines/:id/lineage', (c) => {
   for (const dto of toLogDtos(measured)) last[dto.cultureId] = dto;
   return c.json(buildLineageGraph(toLotDtos(lots), toCultureDtos(cultures), last, lineageAnnotations(id)));
 });
+// Match the experiment routes' date parsing, including equivalent instants with different offsets.
+db.function('dashboard_timestamp', { deterministic: true }, (value) => Date.parse(String(value)));
+
 lineage.get('/dashboard', (c) => {
   const current = Date.parse(now());
   const cultures = db.prepare("SELECT * FROM cultures WHERE status='active' ORDER BY started_at,id").all() as unknown as CultureRow[];
@@ -201,11 +205,16 @@ lineage.get('/dashboard', (c) => {
       'SELECT l.id AS lotId,l.cell_line_id AS lineId,l.label,c.name AS lineName,l.vials_remaining AS vialsRemaining FROM cryo_lots l JOIN cell_lines c ON c.id=l.cell_line_id WHERE l.vials_remaining<=? ORDER BY l.vials_remaining,l.event_at',
     )
     .all(LOW_VIAL_THRESHOLD);
-  const recentBradford = db
-    .prepare('SELECT id,title,performed_at AS performedAt FROM bradford_assays ORDER BY performed_at DESC,created_at DESC,id DESC LIMIT 5')
-    .all();
-  const recentWestern = db
-    .prepare('SELECT id,title,performed_at AS performedAt,status FROM western_runs ORDER BY performed_at DESC,created_at DESC,id DESC LIMIT 5')
-    .all();
-  return c.json({ activeCultures, lowStock, recentBradford, recentWestern });
+  const recentExperiments = db.prepare(`
+    SELECT kind,id,title,performedAt,status FROM (
+      SELECT 'bradford' AS kind,id,title,performed_at AS performedAt,NULL AS status,created_at AS createdAt
+      FROM bradford_assays
+      UNION ALL
+      SELECT 'western',id,title,performed_at,status,created_at
+      FROM western_runs
+    )
+    ORDER BY dashboard_timestamp(performedAt) DESC, dashboard_timestamp(createdAt) DESC, id DESC, kind ASC
+    LIMIT 10
+  `).all() as unknown as DashboardRecentExperiment[];
+  return c.json({ activeCultures, lowStock, recentExperiments });
 });

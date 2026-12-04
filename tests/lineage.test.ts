@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type * as Config from '../src/server/config';
 import type { CellLineLogDto, CultureDto, LogDto, LotDto } from '../src/shared/cell-line';
+import type { DashboardRecentExperiment } from '../src/shared/dashboard';
 import type { LineageGraph } from '../src/shared/lineage';
 vi.mock('../src/server/config', async (importOriginal) => {
   const actual = await importOriginal<typeof Config>();
@@ -114,27 +115,63 @@ describe('재고와 배양 계보', () => {
     expect(updated.extra).toEqual({ pH: '7.2' });
     expect((await app.request(`/api/logs/${log.id}`, { method: 'DELETE' })).status).toBe(200);
   });
-  it('대시보드에 배지 교체 지연, passage 경고와 최근 실험을 표시한다', async () => {
+  it('대시보드에 배지 교체 지연, passage 경고와 부족한 재고를 표시한다', async () => {
     db.prepare(
       'INSERT INTO culture_profiles(id,cell_line_id,name,origin,fields,is_active,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?)',
     ).run('profile', 'hela', '활성', 'manual', JSON.stringify({ medium_change_days: 2 }), now(), now());
-    const addAssay = db.prepare('INSERT INTO bradford_assays(id,title,performed_at,data,created_at,updated_at) VALUES(?,?,?,?,?,?)');
-    const addRun = db.prepare('INSERT INTO western_runs(id,title,performed_at,status,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?)');
-    for (const [suffix, created] of [['-older', '2026-10-01T07:00:00Z'], ['', '2026-10-01T08:00:00Z']]) {
-      addAssay.run(`assay${suffix}`, '정량', at, '{}', created, created);
-      addRun.run(`western${suffix}`, '실험', at, 'planned', '{}', created, created);
-    }
     const dashboard = (await (await app.request('/api/dashboard')).json()) as {
       activeCultures: { feedOverdue: boolean; overPassage: boolean }[];
       lowStock: { lotId: string; lineId: string; vialsRemaining: number }[];
-      recentBradford: { id: string }[];
-      recentWestern: { id: string }[];
     };
     expect(dashboard.activeCultures.some((c) => c.feedOverdue && c.overPassage)).toBe(true);
     expect(dashboard.lowStock.every((l) => l.vialsRemaining <= 2)).toBe(true);
     expect(dashboard.lowStock).toContainEqual(expect.objectContaining({ lotId: lot.id, lineId: 'hela' }));
-    expect(dashboard.recentBradford[0].id).toBe('assay');
-    expect(dashboard.recentWestern[0].id).toBe('western');
+  });
+  it('대시보드 최근 실험은 두 종류를 실제 실험 시각 순으로 합친 뒤 최대 10개를 반환한다', async () => {
+    const addAssay = db.prepare('INSERT INTO bradford_assays(id,title,performed_at,data,created_at,updated_at) VALUES(?,?,?,?,?,?)');
+    const addRun = db.prepare('INSERT INTO western_runs(id,title,performed_at,status,data,created_at,updated_at) VALUES(?,?,?,?,?,?,?)');
+    const recent = async () => {
+      const response = await app.request('/api/dashboard');
+      expect(response.status).toBe(200);
+      return (await response.json() as { recentExperiments: DashboardRecentExperiment[] }).recentExperiments;
+    };
+    const created = '2026-10-01T06:00:00Z';
+    const updated = '2026-10-20T09:00:00Z';
+    const tiedWesternAt = '2026-10-01T18:00:00+09:00';
+    try {
+      expect(await recent()).toEqual([]);
+      addRun.run('shared', 'Western 기록', tiedWesternAt, 'in_progress', '{}', created, created);
+      expect(await recent()).toEqual([
+        { kind: 'western', id: 'shared', title: 'Western 기록', performedAt: tiedWesternAt, status: 'in_progress' },
+      ]);
+
+      for (const id of ['a-tie', 'shared', 'z-tie']) {
+        addAssay.run(id, 'Bradford 기록', at, '{}', created, created);
+      }
+      addAssay.run('created-later', 'Bradford 기록', at, '{}', '2026-10-01T07:00:00Z', created);
+      addRun.run('newest', 'Western 기록', 'Thu, 01 Oct 2026 10:00:00 GMT', 'done', '{}', created, created);
+      addRun.run('middle', 'Western 기록', '2026-10-01T08:30:00Z', 'planned', '{}', created, created);
+      for (let hour = 5; hour <= 8; hour++) {
+        addAssay.run(`older-${hour}`, 'Bradford 기록', `2026-10-01T0${hour}:00:00Z`, '{}', updated, updated);
+      }
+      const records = await recent();
+      expect(records.map(({ kind, id }) => `${kind}:${id}`)).toEqual([
+        'western:newest',
+        'bradford:created-later',
+        'bradford:z-tie',
+        'bradford:shared',
+        'western:shared',
+        'bradford:a-tie',
+        'western:middle',
+        'bradford:older-8',
+        'bradford:older-7',
+        'bradford:older-6',
+      ]);
+      expect(records[3]).toEqual({ kind: 'bradford', id: 'shared', title: 'Bradford 기록', performedAt: at, status: null });
+    } finally {
+      db.prepare("DELETE FROM bradford_assays WHERE id IN ('a-tie','shared','z-tie','created-later','older-5','older-6','older-7','older-8')").run();
+      db.prepare("DELETE FROM western_runs WHERE id IN ('shared','newest','middle')").run();
+    }
   });
   it('세포주 전체 기록을 날짜·생성일·id 내림차순으로 격리해 반환한다', async () => {
     for (const id of ['journal', 'other-journal', 'empty-journal']) {

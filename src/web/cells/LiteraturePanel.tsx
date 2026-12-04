@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, ArrowUpRight, Plus } from 'lucide-react';
 import { useLocation } from 'wouter';
 import type { CellLineDto } from '../../shared/cell-line';
 import type { LiteratureReport } from '../../shared/literature';
@@ -8,7 +9,9 @@ import { AiUsageNotice } from '../components/AiUsageNotice';
 import { btnCls, inputCls, primaryBtnCls } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { useJob } from '../state/useJob';
-import { ComparisonTable } from './ComparisonTable';
+import { useApiResource } from '../state/useApiResource';
+import { LoadError } from '../components/Workbench';
+import { ComparisonTable, SOURCE_STATUS_LABELS } from './ComparisonTable';
 interface SearchResult {
   query: string;
   bankFilter: string | null;
@@ -22,6 +25,36 @@ interface ReportSummary {
   okCount: number;
 }
 const BANKS: Record<string, true> = { ATCC: true, KCLB: true, DSMZ: true, ECACC: true, JCRB: true, 'RIKEN BRC': true, CLS: true };
+
+function SavedReport({ id, onProfileCreated }: { id: string; onProfileCreated(id: string): void }) {
+  const { data: report, error, reload } = useApiResource<LiteratureReport>(`/api/literature/${id}`);
+  if (error) return <LoadError message={error} onRetry={reload} />;
+  if (!report) return <p role="status" className="text-sm text-fg-muted">보고서를 불러오는 중…</p>;
+  return (
+    <div className="space-y-4">
+      <section aria-label="보고서 출처" className="workbench-panel overflow-hidden">
+        <h3 className="border-b border-line px-4 py-2.5 text-[13px] font-semibold">출처 <span className="ml-1 font-normal text-fg-muted">{report.sources.length}</span></h3>
+        {report.sources.length ? <ul className="divide-y divide-line">
+          {report.sources.map(s => (
+            <li key={s.key} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]">
+              <span className="text-xs text-fg-muted">{s.kind === 'paper' ? '논문' : '분양처'}{s.year ? ` · ${s.year}` : ''}</span>
+              <div className="min-w-0 flex-1 basis-40 break-words">
+                {/^https?:\/\//i.test(s.url)
+                  ? <a className="text-accent hover:underline" href={s.url} target="_blank" rel="noreferrer" aria-label={`${s.label} 원문 열기`}>
+                      {s.label} <ArrowUpRight size={13} aria-hidden className="inline" />
+                    </a>
+                  : s.label}
+              </div>
+              <span className="text-xs text-fg-muted">{SOURCE_STATUS_LABELS[s.status]}</span>
+            </li>
+          ))}
+        </ul> : <p className="px-4 py-3 text-sm text-fg-muted">저장된 출처가 없습니다.</p>}
+      </section>
+      <ComparisonTable report={report} onProfileCreated={onProfileCreated} />
+    </div>
+  );
+}
+
 export function LiteraturePanel({ line, onProfileCreated }: { line: CellLineDto; onProfileCreated(profileId: string): void }) {
   const toast = useToast();
   const [, navigate] = useLocation();
@@ -33,9 +66,12 @@ export function LiteraturePanel({ line, onProfileCreated }: { line: CellLineDto;
   const [selected, setSelected] = useState<string[]>([]);
   const [searching, setSearching] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [reports, setReports] = useState<ReportSummary[]>([]);
-  const [reportId, setReportId] = useState('');
-  const [report, setReport] = useState<LiteratureReport | null>(null);
+  const { data: reports, error, reload } = useApiResource<ReportSummary[]>(`/api/cell-lines/${line.id}/literature`);
+  const [pickedReport, setPickedReport] = useState('');
+  const [composing, setComposing] = useState(false);
+  const latest = reports?.[0];
+  const current = (pickedReport && reports?.find(row => row.id === pickedReport)) || latest;
+  const showComposer = reports !== null && (!latest || composing);
   useEffect(() => {
     setProviderUrl(line.providerUrl ?? '');
     setProviderText('');
@@ -43,34 +79,13 @@ export function LiteraturePanel({ line, onProfileCreated }: { line: CellLineDto;
     setSearch(null);
     setSelected([]);
   }, [line.id, line.providerUrl, bankAvailable]);
-  const reload = useCallback(async () => {
-    try {
-      const rows = await api<ReportSummary[]>(`/api/cell-lines/${line.id}/literature`);
-      setReports(rows);
-      setReportId(rows[0]?.id ?? '');
-    } catch (e) {
-      toast(e instanceof Error ? e.message : '보고서를 불러오지 못했습니다', { tone: 'error' });
+  const job = useJob(line.id, 'literature', { onFinish: finished => {
+    if (finished.status === 'done') {
+      setPickedReport('');
+      setComposing(false);
+      reload();
     }
-  }, [line.id, toast]);
-  const job = useJob(line.id, 'literature', { onFinish: () => void reload() });
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-  useEffect(() => {
-    let active = true;
-    setReport(null);
-    if (reportId)
-      void api<LiteratureReport>(`/api/literature/${reportId}`)
-        .then((r) => {
-          if (active) setReport(r);
-        })
-        .catch((e: Error) => {
-          if (active) toast(e.message, { tone: 'error' });
-        });
-    return () => {
-      active = false;
-    };
-  }, [reportId, toast]);
+  } });
   async function searchPapers(withBank = bank) {
     setSearching(true);
     try {
@@ -103,10 +118,10 @@ export function LiteraturePanel({ line, onProfileCreated }: { line: CellLineDto;
       setStarting(false);
     }
   }
-  return (
-    <div className="space-y-6">
+  const composer = showComposer && (
+    <div className="space-y-4">
       <section className="rounded-xl border border-line bg-raised p-4 space-y-3">
-        <h2 className="font-semibold">① 분양처 정보</h2>
+        <h3 className="font-semibold">분양처 정보</h3>
         <label className="block text-sm">
           분양처 페이지 주소
           <input className={inputCls} value={providerUrl} onChange={(e) => setProviderUrl(e.target.value)} placeholder="https://…" />
@@ -124,7 +139,7 @@ export function LiteraturePanel({ line, onProfileCreated }: { line: CellLineDto;
         </details>
       </section>
       <section className="rounded-xl border border-line bg-raised p-4 space-y-3">
-        <h2 className="font-semibold">② 논문 검색</h2>
+        <h3 className="font-semibold">논문 검색</h3>
         <div className="flex flex-wrap items-center gap-3">
           <label className="text-sm">
             <input type="checkbox" disabled={!bankAvailable} checked={bank} onChange={(e) => setBank(e.target.checked)} className="mr-2" />
@@ -208,7 +223,7 @@ export function LiteraturePanel({ line, onProfileCreated }: { line: CellLineDto;
         )}
       </section>
       <section className="space-y-3">
-        <h2 className="font-semibold">③ 배양 조건 추출</h2>
+        <h3 className="font-semibold">선택한 자료</h3>
         <AiUsageNotice
           requests={selected.length + (providerUrl.trim() || providerText.trim() ? 1 : 0)}
           detail="선택한 자료의 원문 근거만 사용하며 결과를 직접 확인해야 합니다."
@@ -220,41 +235,42 @@ export function LiteraturePanel({ line, onProfileCreated }: { line: CellLineDto;
         >
           선택한 자료에서 조건 추출
         </button>
-        {job.running && (
-          <div className="space-y-2">
-            <progress className="w-full" value={job.job?.progress ?? 0} max={1} />
-            <p className="text-sm">{job.job?.message ?? '자료 분석 중…'}</p>
-            <button className={btnCls} onClick={() => void job.cancel().catch((e: Error) => toast(e.message, { tone: 'error' }))}>
-              취소
-            </button>
-          </div>
-        )}
-        {job.job?.status === 'error' && (
-          <p role="alert" className="text-sm text-danger">
-            {job.job.error}
-          </p>
-        )}
       </section>
-      <section className="space-y-3">
-        <h2 className="font-semibold">④ 분석 보고서</h2>
-        {reports.length ? (
-          <>
-            <label className="block text-sm">
-              보고서 선택
-              <select className={inputCls} value={reportId} onChange={(e) => setReportId(e.target.value)}>
-                {reports.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {new Date(r.createdAt).toLocaleString('ko-KR')} · {r.okCount}/{r.sourceCount} 자료 분석 완료
-                  </option>
-                ))}
-              </select>
-            </label>
-            {report && <ComparisonTable key={report.id} report={report} onProfileCreated={onProfileCreated} />}
-          </>
-        ) : (
-          <p className="text-sm text-fg-muted">자료를 선택하고 조건을 추출하면 비교표가 여기에 표시됩니다.</p>
-        )}
-      </section>
+    </div>
+  );
+  return (
+    <div className="space-y-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-[17px] font-semibold">{!reports ? '문헌·분양처 비교' : showComposer ? '자료 선택' : current === latest ? '최근 보고서' : '이전 보고서'}</h2>
+          {current && !showComposer && <p className="mt-0.5 text-xs text-fg-muted">
+            {reports?.length === 1 && <><time dateTime={current.createdAt}>{new Date(current.createdAt).toLocaleString('ko-KR')}</time> · </>}
+            자료 {current.sourceCount}개 중 {current.okCount}개 분석 완료
+          </p>}
+        </div>
+        {latest && <div className="flex flex-wrap items-center gap-2">
+          {!showComposer && reports && reports.length > 1 && <select aria-label="보고서 선택" className={`${inputCls} w-auto max-w-full`}
+            value={current?.id} onChange={e => setPickedReport(e.target.value)}>
+            {reports.map(r => <option key={r.id} value={r.id}>{new Date(r.createdAt).toLocaleString('ko-KR')}{r.id === latest.id ? ' · 최근' : ''}</option>)}
+          </select>}
+          <button type="button" className={btnCls} aria-controls="cell-comparison-composer" aria-expanded={showComposer}
+            onClick={() => setComposing(!showComposer)}>
+            {showComposer ? <><ArrowLeft size={14} aria-hidden /> 보고서로 돌아가기</> : <><Plus size={14} aria-hidden /> 새 비교</>}
+          </button>
+        </div>}
+      </header>
+      {error && <LoadError message={error} onRetry={reload} />}
+      {!reports && !error && <p role="status" className="text-sm text-fg-muted">저장된 보고서를 확인하는 중…</p>}
+      {job.running && <div className="space-y-2 rounded-lg bg-sunken p-3">
+        <progress aria-label="자료 분석 진행률" className="w-full" value={job.job?.progress ?? 0} max={1} />
+        <p role="status" className="text-sm">{job.job?.message ?? '자료 분석 중…'}</p>
+        <button className={btnCls} onClick={() => void job.cancel().catch((e: Error) => toast(e.message, { tone: 'error' }))}>취소</button>
+      </div>}
+      {job.job?.status === 'error' && <p role="alert" className="text-sm text-danger">{job.job.error}</p>}
+      {current && <div hidden={showComposer}>
+        <SavedReport key={current.id} id={current.id} onProfileCreated={onProfileCreated} />
+      </div>}
+      <div id="cell-comparison-composer" hidden={!showComposer}>{composer}</div>
     </div>
   );
 }

@@ -234,6 +234,7 @@ export function CellLineDetail({ id }: { id: string }) {
       )}
       {tab === 'literature' && (
         <LiteraturePanel
+          key={detail.line.id}
           line={detail.line}
           onProfileCreated={(profile: string) => {
             reload();

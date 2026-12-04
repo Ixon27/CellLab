@@ -1,6 +1,7 @@
 import { Link } from 'wouter';
 import { ArrowUpRight, FlaskConical, Plus, RotateCw } from 'lucide-react';
 import type { LogDto } from '../../shared/cell-line';
+import type { DashboardRecentExperiment } from '../../shared/dashboard';
 import { useApiResource } from '../state/useApiResource';
 import { btnCls, primaryBtnCls } from '../components/Dialog';
 import { LoadError, PageHeader } from '../components/Workbench';
@@ -22,20 +23,11 @@ interface DashboardData {
     overPassage: boolean;
   }[];
   lowStock: { lotId: string; lineId: string; label: string; lineName: string; vialsRemaining: number }[];
-  recentBradford: { id: string; title: string; performedAt: string }[];
-  recentWestern: { id: string; title: string; performedAt: string; status: 'planned' | 'in_progress' | 'done' }[];
+  recentExperiments: DashboardRecentExperiment[];
 }
 
-function RecentHeading({ title, href }: { title: string; href: string }) {
-  return (
-    <div className="mb-3 flex items-center justify-between gap-2">
-      <h2 className="font-semibold">{title}</h2>
-      <Link href={href} aria-label={`${title} 전체 보기`} className="flex items-center gap-1 text-[11px] text-fg-muted hover:text-fg">
-        전체 보기 <ArrowUpRight size={12} aria-hidden />
-      </Link>
-    </div>
-  );
-}
+const experimentLabels = { bradford: 'Bradford', western: 'Western blot' };
+const westernStatusLabels = { planned: '계획', in_progress: '진행 중', done: '완료' };
 
 export function Dashboard() {
   const { data, error, loading, reload } = useApiResource<DashboardData>('/api/dashboard');
@@ -146,27 +138,40 @@ export function Dashboard() {
                 </Link>
               ))}
             </section>
-            <section className="workbench-panel p-4">
-              <RecentHeading title="최근 Bradford" href="/bradford" />
-              {!data.recentBradford.length && <p className="text-sm text-fg-muted">아직 정량 기록이 없습니다.</p>}
-              {data.recentBradford.map((a) => (
-                <Link key={a.id} href={`/bradford/${a.id}`} className="block border-t border-line py-3 text-sm text-accent">
-                  {a.title}
-                  <span className="mt-1 block text-xs text-fg-muted">{a.performedAt.slice(0, 10)}</span>
-                </Link>
-              ))}
-            </section>
-            <section className="workbench-panel p-4">
-              <RecentHeading title="최근 Western blot" href="/western" />
-              {!data.recentWestern.length && <p className="text-sm text-fg-muted">아직 실험 기록이 없습니다.</p>}
-              {data.recentWestern.map((a) => (
-                <Link key={a.id} href={`/western/${a.id}`} className="block border-t border-line py-3 text-sm text-accent">
-                  {a.title}
-                  <span className="mt-1 block text-xs text-fg-muted">
-                    {a.performedAt.slice(0, 10)} · {{ planned: '계획', in_progress: '진행 중', done: '완료' }[a.status]}
-                  </span>
-                </Link>
-              ))}
+            <section className="workbench-panel p-4 xl:col-span-2" aria-labelledby="recent-experiments-heading">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 id="recent-experiments-heading" className="font-semibold">최근 실험 기록</h2>
+                <div className="flex flex-wrap gap-x-3 gap-y-1">
+                  <Link href="/bradford" className="flex items-center gap-1 text-[11px] text-fg-muted hover:text-fg">
+                    Bradford 전체 보기 <ArrowUpRight size={12} aria-hidden />
+                  </Link>
+                  <Link href="/western" className="flex items-center gap-1 text-[11px] text-fg-muted hover:text-fg">
+                    Western blot 전체 보기 <ArrowUpRight size={12} aria-hidden />
+                  </Link>
+                </div>
+              </div>
+              {!data.recentExperiments.length ? (
+                <p className="text-sm text-fg-muted">아직 실험 기록이 없습니다.</p>
+              ) : (
+                <ol role="list" aria-labelledby="recent-experiments-heading">
+                  {data.recentExperiments.map((record) => {
+                    const date = /^\d{4}-\d{2}-\d{2}/.test(record.performedAt)
+                      ? record.performedAt.slice(0, 10)
+                      : new Date(record.performedAt).toISOString().slice(0, 10);
+                    return (
+                      <li key={`${record.kind}:${record.id}`} className="border-t border-line">
+                        <Link href={`/${record.kind}/${encodeURIComponent(record.id)}`} className="block py-3 text-sm hover:bg-sunken">
+                          <span className="break-words font-medium text-accent">{record.title}</span>
+                          <span className="mt-1 block text-xs text-fg-muted">
+                            {experimentLabels[record.kind]} · <time dateTime={date}>{date}</time>
+                            {record.kind === 'western' && ` · ${westernStatusLabels[record.status]}`}
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
             </section>
           </div>
         </>
