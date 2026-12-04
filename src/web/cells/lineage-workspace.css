@@ -389,6 +389,15 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 .cell-graph .react-flow__edge-textbg {
   fill: var(--pr-surface);
 }
+.cell-graph .react-flow__edge.is-adjacent .react-flow__edge-path {
+  stroke: var(--pr-accent);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+}
+.cell-graph .react-flow__edge.is-adjacent .react-flow__edge-text {
+  fill: var(--pr-fg);
+  font-weight: 600;
+}
 .cell-graph .react-flow__node:focus-visible {
   outline: 2px solid var(--pr-accent);
   outline-offset: 4px;
@@ -699,7 +708,7 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   margin: 0 6px;
   opacity: 0.6;
 }
-.cell-log-facts + .cell-log-note-text {
+.cell-log-note-text + .cell-log-facts {
   margin-top: 3px;
 }
 .cell-log-sop {

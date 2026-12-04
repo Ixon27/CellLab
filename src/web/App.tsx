@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, Route, Switch, useLocation } from 'wouter';
 import {
   BookOpen,
@@ -22,6 +22,7 @@ import { api } from './api';
 import type { Settings } from './types';
 import type { CellLineListItem, CellLineDetailDto } from '../shared/cell-line';
 import { AiPicker } from './components/AiPicker';
+import { CellSidebarCultures, followSidebarSelection } from './components/CellSidebarCultures';
 import { btnCls, iconBtnCls } from './components/Dialog';
 import { OnboardingDialog } from './components/OnboardingDialog';
 import { SettingsDialog } from './components/SettingsDialog';
@@ -127,20 +128,13 @@ const NAV = [...MAIN_NAV, ...RESOURCE_NAV];
 
 function SidebarLineCultures({ lineId, nodeId, q }: { lineId: string; nodeId: string | null; q: string }) {
   const { data: detail, error, loading, reload } = useApiResource<CellLineDetailDto>(`/api/cell-lines/${lineId}`);
+  const [endedOpen, setEndedOpen] = useState(false);
   return (
     <div className="cell-project-children">
-      {detail?.cultures.map((culture) => (
-        <Link
-          key={culture.id}
-          className="workbench-nav"
-          aria-current={nodeId === culture.id ? 'page' : undefined}
-          href={cellHref(`/cells/${lineId}`, q, { tab: 'lineage', node: culture.id })}
-        >
-          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${culture.status === 'active' ? 'bg-success' : 'bg-line-strong'}`} />
-          <span className="min-w-0 flex-1 truncate">{culture.label}</span>
-          <span className="text-[10px] text-fg-dim">P{culture.passage}</span>
-        </Link>
-      ))}
+      {detail && (
+        <CellSidebarCultures cultures={detail.cultures} lineId={lineId} nodeId={nodeId} q={q}
+          endedOpen={endedOpen} onToggleEnded={() => setEndedOpen(value => !value)} />
+      )}
       {loading && !detail && <p className="cell-tree-message" role="status">배양 불러오는 중…</p>}
       {error && (
         <p className="cell-tree-message" role="alert">
@@ -159,7 +153,8 @@ function Sidebar({ open }: { open: boolean }) {
   const inLibrary = isCellLibrary(location);
   const q = inLibrary || selectedLine ? search.get('q') ?? '' : '';
   const libraryHref = cellHref('/cells', q);
-  const focusedCulture = search.get('node');
+  const selectedNode = selectedLine ? search.get('node') : null;
+  const lineCulturesId = useId();
   const { data: lines, error, loading, reload } = useApiResource<CellLineListItem[]>('/api/cell-lines');
   const previousLocation = useRef<string | null>(location);
   useEffect(() => {
@@ -172,11 +167,11 @@ function Sidebar({ open }: { open: boolean }) {
     reload();
   }, [open, location, reload]);
 
-  const [disclosure, setDisclosure] = useState({ selection: selectedLine, lineId: selectedLine });
-  const expanded = disclosure.selection === selectedLine ? disclosure.lineId : selectedLine;
-  if (disclosure.selection !== selectedLine) {
-    setDisclosure({ selection: selectedLine, lineId: selectedLine });
-  }
+  const [disclosure, setDisclosure] = useState({ selectedLine, selectedNode, expandedLine: selectedLine });
+  useLayoutEffect(() => {
+    setDisclosure(previous => followSidebarSelection(previous, selectedLine, selectedNode));
+  }, [selectedLine, selectedNode]);
+  const expanded = disclosure.expandedLine;
   const navLink = ({ href, label, Icon }: (typeof NAV)[number]) => {
     const current = location === href ? 'page' : href !== '/' && location.startsWith(`${href}/`) ? 'location' : undefined;
     return (
@@ -209,22 +204,26 @@ function Sidebar({ open }: { open: boolean }) {
           <div key={line.id}>
             <div className="cell-project-row">
               <button
+                type="button"
                 className="cell-project-disclosure"
                 aria-label={`${line.name} 배양 ${expanded === line.id ? '접기' : '펼치기'}`}
                 aria-expanded={expanded === line.id}
-                onClick={() => setDisclosure({ selection: selectedLine, lineId: expanded === line.id ? null : line.id })}
+                aria-controls={`${lineCulturesId}-${line.id}`}
+                onClick={() => setDisclosure({ selectedLine, selectedNode, expandedLine: expanded === line.id ? null : line.id })}
               >
-                <ChevronRight size={12} style={{ transform: expanded === line.id ? 'rotate(90deg)' : undefined }} />
+                <ChevronRight size={12} aria-hidden style={{ transform: expanded === line.id ? 'rotate(90deg)' : undefined }} />
               </button>
               <Link href={cellHref(`/cells/${line.id}`, q)} className="workbench-nav" aria-current={selectedLine === line.id ? 'page' : undefined}>
-                <Folder size={15} strokeWidth={1.6} />
+                <Folder size={15} strokeWidth={1.6} aria-hidden />
                 <span className="min-w-0 flex-1 truncate">{line.name}</span>
-                <span className="text-[11px] tabular-nums text-fg-dim">{line.activeCultures}</span>
+                <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-fg-dim">활성 {line.activeCultures}</span>
               </Link>
             </div>
-            {expanded === line.id && (
-              <SidebarLineCultures key={location} lineId={line.id} nodeId={selectedLine === line.id ? focusedCulture : null} q={q} />
-            )}
+            <div id={`${lineCulturesId}-${line.id}`} hidden={expanded !== line.id}>
+              {expanded === line.id && (
+                <SidebarLineCultures lineId={line.id} nodeId={selectedLine === line.id ? selectedNode : null} q={q} />
+              )}
+            </div>
           </div>
         ))}
         {loading && !lines && <p className="px-2.5 pt-1 text-[12px] text-fg-dim" role="status">세포주 불러오는 중…</p>}

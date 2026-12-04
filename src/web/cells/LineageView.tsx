@@ -3,18 +3,16 @@ import { Handle, Position, ReactFlowProvider } from '@xyflow/react';
 import type { Edge, Node, NodeProps } from '@xyflow/react';
 import { FlaskConical, TestTube, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { CellLineDetailDto, CellLineLogDto, LogDto, LotDto } from '../../shared/cell-line';
-import { splitConditionSnapshot } from '../../shared/culture-plan';
+import type { CellLineDetailDto, CellLineLogDto, LotDto } from '../../shared/cell-line';
 import type { LineageGraph, LineageNode } from '../../shared/lineage';
-import { LEFTOVER_LABELS, PLATE_STATUS_LABELS, RECOVERY_LABELS, type PlateStatus } from '../../shared/culture-operations';
-import { formatCount } from '../../shared/cell-count';
+import { PLATE_STATUS_LABELS, RECOVERY_LABELS, type PlateStatus } from '../../shared/culture-operations';
 import { inputCls, smallBtnCls } from '../components/Dialog';
 import { LoadError } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
 import { LineageGraphPanel } from './LineageGraphPanel';
 import { CULTURE_STATUS_LABELS, NodeDrawer } from './NodeDrawer';
 import { ReceiveCultureDialog, ReceiveLotDialog, ThawDialog } from './dialogs/CultureDialogs';
-import { changedSteps } from '../../shared/protocol-run';
+import { JournalNote } from './JournalNote';
 import { QuickRecord } from './QuickRecord';
 import { logLabels, OperationLogDialog, RecordActions, type LineageWorkspace } from './RecordActions';
 import { recordDateParts, RecordBadge } from './record-display';
@@ -76,44 +74,6 @@ function PlateCard({ data, selected }: NodeProps<PlateNode>) {
   );
 }
 const nodeTypes = { lineage: StockCard, plate: PlateCard };
-/**
- * 수행자/메모 cell: summary facts on one muted line, then the note as written (line breaks kept). The condition snapshot
- * the app appended stays in the selected culture's record list; here it is only flagged.
- */
-function JournalNote({ log }: { log: LogDto }) {
-  const { text, snapshot } = splitConditionSnapshot(log.note);
-  const sopChanges = log.protocolRun ? changedSteps(log.protocolRun) : [];
-  const facts = [
-    log.extra['수행자'],
-    log.feed && `${log.feed.mediumLabel ?? '배지 미기록'} · 제거 ${log.feed.removedMl ?? '?'} / 추가 ${log.feed.addedMl ?? '?'} mL`,
-    log.morphology && `형태: ${log.morphology}`,
-    log.photos.length > 0 && `사진 ${log.photos.length}장`,
-    log.cellsPerMl !== null && `생세포 ${formatCount(log.cellsPerMl)} cells/mL`,
-    log.viabilityPct !== null && `생존율 ${log.viabilityPct}%`,
-    log.passage?.splitRatio && `분주 ${log.passage.splitRatio}`,
-    log.extra.sourcePlates && `plate ${log.extra.sourcePlates.split(',').join(', ')}`,
-    log.passage?.leftoverHandling && `남은 세포 ${LEFTOVER_LABELS[log.passage.leftoverHandling]}`,
-    log.protocolRun?.title,
-  ].filter(Boolean);
-  return (
-    <>
-      {facts.length > 0 && (
-        <div className="cell-log-facts">
-          {facts.map((fact, i) => (
-            <span key={i}>{fact}</span>
-          ))}
-        </div>
-      )}
-      {(text || !facts.length) && <div className="cell-log-note-text">{text || '—'}</div>}
-      {snapshot && <div className="cell-log-facts">사용 조건 스냅샷 기록됨 · 선택한 배양의 기록 목록에서 보기</div>}
-      {sopChanges.length > 0 && (
-        <div className="cell-log-sop" title={sopChanges.map((s) => `${s.original}\n→ ${s.modified || '생략'}`).join('\n\n')}>
-          SOP 변경 {sopChanges.length}단계
-        </div>
-      )}
-    </>
-  );
-}
 interface Props {
   detail: CellLineDetailDto;
   focusNodeId: string | null;
@@ -218,6 +178,8 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
   );
   const culturesById = useMemo(() => new Map(cultures.map((culture) => [culture.id, culture])), [cultures]);
   const lotsById = useMemo(() => new Map(lots.map((lot) => [lot.id, lot])), [lots]);
+  const plateId = selectedPlate === undefined ? null : `${selected}#${selectedPlate}`;
+  const selectedCanvasId = plateId && positions.has(plateId) ? plateId : selected;
   const nodes = useMemo<FlowNode[]>(
     () => [
       ...visible.map((work): StockNode => {
@@ -229,7 +191,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
           type: 'lineage',
           ...NODE_SIZE.lineage,
           ariaLabel: `${work.label} · ${status}`,
-          selected: selected === work.id && (selectedPlate === undefined || !multiPlate.has(work.id) || !expanded.has(work.id)),
+          selected: work.id === selectedCanvasId,
           position: positions.get(work.id)!,
           data: {
             work,
@@ -249,15 +211,15 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
           type: 'plate',
           ...NODE_SIZE.plate,
           ariaLabel: `${culturesById.get(p.cultureId)?.label} · plate ${p.plate.no} · ${PLATE_STATUS_LABELS[p.plate.status]}`,
-          selected: selected === p.cultureId && selectedPlate === p.plate.no,
+          selected: p.id === selectedCanvasId,
           position: positions.get(p.id)!,
           data: { cultureId: p.cultureId, no: p.plate.no, status: p.plate.status },
         }),
       ),
     ],
-    [visible, plateNodes, lotsById, culturesById, selected, selectedPlate, positions, multiPlate, expanded, toggle],
+    [visible, plateNodes, lotsById, culturesById, selectedCanvasId, positions, multiPlate, expanded, toggle],
   );
-  const edges = useMemo<FlowEdge[]>(
+  const baseEdges = useMemo<FlowEdge[]>(
     () => [
       ...flowEdges
         .filter((f) => positions.has(f.source) && positions.has(f.edge.target))
@@ -272,17 +234,24 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             ariaLabel: e.logId ? `${name} 기록 열기` : name,
             focusable: Boolean(e.logId),
             ariaRole: e.logId ? 'button' : undefined,
-            className: [e.logId ? 'is-editable' : '', e.protocolChanges ? 'has-protocol-change' : ''].join(' '),
+            className: [e.logId ? 'is-editable' : '', e.protocolChanges ? 'has-protocol-change' : ''].join(' ').trim(),
             data: { logId: e.logId },
             interactionWidth: 18,
           };
         }),
       ...plateLinks.map(([source, target]) => ({
-        id: `plate:${target}`, source, target, type: 'smoothstep', className: 'is-plate-link', focusable: false, data: { logId: null },
+        id: `plate:${target}`, source, target, type: 'smoothstep', focusable: false, data: { logId: null },
+        className: 'is-plate-link',
       })),
     ],
     [flowEdges, plateLinks, positions],
   );
+  const edges = useMemo(() => {
+    if (!selectedCanvasId || !positions.has(selectedCanvasId)) return baseEdges;
+    return baseEdges.map(edge => edge.source === selectedCanvasId || edge.target === selectedCanvasId
+      ? { ...edge, className: `is-adjacent ${edge.className}`.trimEnd() }
+      : edge);
+  }, [baseEdges, selectedCanvasId, positions]);
   const changed = () => {
     reloadGraph();
     reloadLogs();
@@ -371,7 +340,8 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             </section>
           )}
         </div>
-        <section className="workbench-panel cell-ws-journal">
+        {/* Keep React Flow's window-level Space shortcut out of the journal and its native disclosures. */}
+        <section className="workbench-panel cell-ws-journal nokey">
           <div
             onKeyDown={(e) => {
               if (e.key !== 'Escape' || !filtersOpen || e.defaultPrevented) return;
@@ -456,7 +426,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
                   <th>배양 · P</th>
                   <th className="is-num">Confluency</th>
                   <th>기록</th>
-                  <th>수행자 / 메모</th>
+                  <th>메모 · 수행자</th>
                   <th className="is-actions">작업</th>
                 </tr>
               </thead>

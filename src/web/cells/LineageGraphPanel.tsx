@@ -236,8 +236,8 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
               onNodeClick={(_, node) => activateNode(node)}
               onEdgeClick={(_, edge) => onActivateEdge(edge)}
               minZoom={0.001}
-              zoomOnScroll={false}
-              preventScrolling={false}
+              zoomOnScroll={canNavigate}
+              preventScrolling={canNavigate}
               deleteKeyCode={null}
               proOptions={{ hideAttribution: true }}
             />
