@@ -1,15 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { Ellipsis, Pencil, Trash2, Undo2 } from 'lucide-react';
 import type { CellLineDto, CultureDto, LogDto, LotDto, ProfileDto } from '../../shared/cell-line';
 import { childCultureIds, END_STATUS_LABELS, END_STATUSES, FEED_MODE_LABELS, isEndStatus, type EndStatus } from '../../shared/culture-operations';
 import type { ProtocolFolder, ProtocolRunEdit } from '../../shared/protocol-run';
 import { api } from '../api';
-import { Dialog, Field, inputCls, primaryBtnCls, smallBtnCls, smallDangerBtnCls, solidDangerBtnCls } from '../components/Dialog';
+import { Dialog, Field, inputCls, primaryBtnCls, smallIconBtnCls, solidDangerBtnCls } from '../components/Dialog';
 import { CellCounterFields, counterDraftFrom, counterResult, type CounterDraft } from '../components/CellCounterFields';
 import { useToast } from '../components/Toast';
 import { executionProfile } from './culture-plan-state';
 import { LogDialog } from './dialogs/CultureDialogs';
 import { FieldRow, FormError, isoFromInput, localInput, optionalNumber } from './operations/common';
 import { initialRunEdit, ProtocolRunSection } from './ProtocolRun';
+import './record-actions.css';
 
 /** Everything on the lineage workspace a record action needs to explain and carry out its consequences. */
 export interface LineageWorkspace {
@@ -92,11 +94,76 @@ function undoMessage(log: LogDto, ws: LineageWorkspace): string {
     .join('\n\n');
 }
 
+const recordActionTime = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' });
+const menuItemCls = 'flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 text-start text-[13px]';
+
 /** 수정 and 삭제/취소 of one record. Deleting a thaw, passage or freeze record undoes that operation in the lineage. */
 export function RecordActions({ log, ws, onChanged }: { log: LogDto; ws: LineageWorkspace; onChanged(): void }) {
   const toast = useToast();
   const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuId = useId();
+  const anchorName = `--record-${menuId.replaceAll(':', '')}`;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const editItem = useRef<HTMLButtonElement>(null);
+  const removeItem = useRef<HTMLButtonElement>(null);
+  const openOnLast = useRef(false);
   const culture = ws.cultures.find((c) => c.id === log.cultureId);
+  const actionLabel = `${culture ? `${culture.label} · ` : ''}${recordActionTime.format(Date.parse(log.at))} · ${recordTitle(log)} 기록 더 보기`;
+
+  useEffect(() => {
+    const popover = menu.current!;
+    const sync = () => {
+      const open = popover.matches(':popover-open');
+      setMenuOpen(open);
+      if (open) (openOnLast.current ? removeItem : editItem).current?.focus({ preventScroll: true });
+      openOnLast.current = false;
+    };
+    popover.addEventListener('toggle', sync);
+    return () => popover.removeEventListener('toggle', sync);
+  }, []);
+
+  function closeMenu() {
+    menu.current?.hidePopover();
+    // Dialog remembers the focused element on mount; never hand it a hidden menu item.
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  function onTriggerKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const last = event.key === 'ArrowUp';
+    if (menu.current?.matches(':popover-open')) {
+      (last ? removeItem : editItem).current?.focus();
+    } else {
+      openOnLast.current = last;
+      event.currentTarget.click();
+    }
+  }
+
+  function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    switch (event.key) {
+      case 'Tab':
+        // Let the browser continue in normal tab order from the trigger.
+        closeMenu();
+        return;
+      case 'Escape':
+        event.preventDefault();
+        event.stopPropagation();
+        closeMenu();
+        return;
+      case 'ArrowDown':
+      case 'ArrowUp':
+      case 'Home':
+      case 'End':
+        event.preventDefault();
+        event.stopPropagation();
+        (event.key === 'Home' || (event.key !== 'End' && event.target === removeItem.current) ? editItem : removeItem).current?.focus();
+    }
+  }
+
   async function remove() {
     if (log.operation === 'thaw') return setDialog('delete');
     if (!confirm(log.operation ? undoMessage(log, ws) : '이 기록을 삭제할까요?')) return;
@@ -109,29 +176,78 @@ export function RecordActions({ log, ws, onChanged }: { log: LogDto; ws: Lineage
   }
   const close = () => setDialog(null);
   return (
-    <div className="cell-row-actions" onClick={(e) => e.stopPropagation()}>
-      <button className={smallBtnCls} onClick={() => setDialog('edit')}>
-        수정
-      </button>
-      <button
-        className={log.operation ? smallDangerBtnCls : smallBtnCls}
-        title={
-          log.operation === 'end'
-            ? `${operationLabel(log)} 기록을 지우고 배양을 다시 활성으로 돌립니다`
-            : log.operation
-              ? `${operationLabel(log)}을(를) 되돌리고 만들어진 배양·stock을 정리합니다`
-              : undefined
-        }
-        onClick={() => void remove()}
+    <>
+      <div className="cell-row-actions" onClick={(e) => e.stopPropagation()}>
+        <button
+          ref={trigger}
+          id={`${menuId}-trigger`}
+          style={{ anchorName }}
+          {...{ popovertarget: menuId }}
+          type="button"
+          className={`${smallIconBtnCls} aria-expanded:bg-hover aria-expanded:text-fg`}
+          aria-label={actionLabel}
+          title="더 보기"
+          aria-haspopup="menu"
+          aria-controls={menuId}
+          aria-expanded={menuOpen}
+          onKeyDown={onTriggerKeyDown}
+        >
+          <Ellipsis size={16} aria-hidden />
+        </button>
+        {dialog === 'edit' && culture && log.operation && <OperationLogDialog log={log} culture={culture} ws={ws} onClose={close} onSaved={onChanged} />}
+        {dialog === 'edit' && culture && !log.operation && (
+          <LogDialog line={ws.line} profiles={ws.profiles} culture={culture} initialLog={log} onClose={close} onSaved={onChanged} />
+        )}
+        {dialog === 'delete' && culture && <DeleteCultureDialog culture={culture} ws={ws} onClose={close} onDeleted={onChanged} />}
+      </div>
+      <div
+        ref={menu}
+        id={menuId}
+        style={{ positionAnchor: anchorName }}
+        {...{ popover: 'auto' }}
+        role="menu"
+        aria-labelledby={`${menuId}-trigger`}
+        className="cell-record-menu pr-pop w-max max-w-[calc(100dvw-8px)] min-w-28 max-h-[calc(100dvh-8px)] overflow-auto rounded-xl border border-line bg-raised p-1 shadow-pop"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={onMenuKeyDown}
       >
-        {log.operation ? `${operationLabel(log)} 취소` : '삭제'}
-      </button>
-      {dialog === 'edit' && culture && log.operation && <OperationLogDialog log={log} culture={culture} ws={ws} onClose={close} onSaved={onChanged} />}
-      {dialog === 'edit' && culture && !log.operation && (
-        <LogDialog line={ws.line} profiles={ws.profiles} culture={culture} initialLog={log} onClose={close} onSaved={onChanged} />
-      )}
-      {dialog === 'delete' && culture && <DeleteCultureDialog culture={culture} ws={ws} onClose={close} onDeleted={onChanged} />}
-    </div>
+        <button
+          ref={editItem}
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          className={`${menuItemCls} text-fg hover:bg-hover focus-visible:bg-hover`}
+          onClick={() => {
+            closeMenu();
+            setDialog('edit');
+          }}
+        >
+          <Pencil size={14} aria-hidden /> 수정
+        </button>
+        <div role="separator" className="my-1 border-t border-line" />
+        <button
+          ref={removeItem}
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          className={`${menuItemCls} text-danger hover:bg-danger-soft focus-visible:bg-danger-soft`}
+          title={
+            log.operation === 'end'
+              ? `${operationLabel(log)} 기록을 지우고 배양을 다시 활성으로 돌립니다`
+              : log.operation
+                ? `${operationLabel(log)}을(를) 되돌리고 만들어진 배양·stock을 정리합니다`
+                : undefined
+          }
+          onClick={() => {
+            closeMenu();
+            void remove();
+          }}
+        >
+          {log.operation ? <Undo2 size={14} aria-hidden /> : <Trash2 size={14} aria-hidden />}
+          {log.operation ? `${operationLabel(log)} 취소` : '삭제'}
+        </button>
+      </div>
+    </>
   );
 }
 

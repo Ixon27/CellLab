@@ -1,6 +1,6 @@
 import * as Plot from '@observablehq/plot';
 import { Info } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { formatCount } from '../../shared/cell-count';
 import type { CultureDto, LogDto, LotDto } from '../../shared/cell-line';
 import type { CultureVesselUse } from '../../shared/lab-products';
@@ -17,10 +17,10 @@ import { Dialog, Field, inputCls, primaryBtnCls, smallBtnCls, smallDangerBtnCls,
 import { OptionCombobox } from '../components/OptionCombobox';
 import { PlotFrame } from '../components/PlotFrame';
 import { useToast } from '../components/Toast';
-import { EndCultureDialog, FreezeDialog, LogDialog, PassageDialog, ThawDialog } from './dialogs/CultureDialogs';
+import { ThawDialog } from './dialogs/CultureDialogs';
 import { DeleteCultureDialog, RecordActions, recordTitle, type LineageWorkspace } from './RecordActions';
 import { formatRecordDate, recordKind, RecordBadge } from './record-display';
-import { sourceCellsPerVial } from './lineage-source';
+import { QuickRecord } from './QuickRecord';
 
 export const CULTURE_STATUS_LABELS: Record<CultureDto['status'], string> = {
   active: '활성',
@@ -49,8 +49,11 @@ function SelectionDetails({ title, children }: { title: string; children: () => 
   );
 }
 
+type LogsState = 'ready' | 'error' | 'loading';
+
 export function NodeDrawer({
   ws,
+  logsState,
   lot,
   culture,
   selectedPlate,
@@ -59,6 +62,7 @@ export function NodeDrawer({
   onChanged,
 }: {
   ws: LineageWorkspace;
+  logsState: LogsState;
   lot?: LotDto;
   culture?: CultureDto;
   selectedPlate?: number;
@@ -69,7 +73,6 @@ export function NodeDrawer({
   const { line, profiles } = ws;
   const toast = useToast();
   const node = lot ?? culture!;
-  const logs = useMemo(() => (culture ? ws.logs.filter((l) => l.cultureId === culture.id) : []), [ws.logs, culture]);
   const thawedFrom = lot ? ws.cultures.filter((c) => c.parentLotId === lot.id) : [];
   const [label, setLabel] = useState(node.label);
   const [at, setAt] = useState(localInput(lot?.eventAt ?? culture!.startedAt));
@@ -85,7 +88,17 @@ export function NodeDrawer({
   const [profile, setProfile] = useState(culture?.profileId ?? '');
   const [notes, setNotes] = useState(node.notes);
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<'thaw' | 'log' | 'feed' | 'passage' | 'freeze' | 'end' | 'delete' | 'plates' | null>(null);
+  const [dialog, setDialog] = useState<'thaw' | 'delete' | 'plates' | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const [nextTarget, setNextTarget] = useState('');
+  const [recordOpen, setRecordOpen] = useState<boolean | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const id = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const targetToggle = useRef<HTMLButtonElement>(null);
+  const active = culture?.status === 'active';
+  const otherCultures = switching ? ws.cultures.filter((c) => c.id !== node.id) : null;
+  const otherLots = switching ? ws.lots.filter((l) => l.id !== node.id) : null;
   useEffect(() => {
     setLabel(node.label);
     setAt(localInput(lot?.eventAt ?? culture!.startedAt));
@@ -102,15 +115,16 @@ export function NodeDrawer({
     setProfile(culture?.profileId ?? '');
   }, [node, lot, culture]);
   const startedAt = lot?.eventAt ?? culture!.startedAt;
-  const props = {
-    line,
-    lot,
-    culture,
-    profiles,
-    initialPlate: selectedPlate,
-    defaultCellsPerVial: culture ? sourceCellsPerVial(culture.id, ws.cultures, ws.lots) : null,
-    onClose: () => setDialog(null),
-    onSaved: onChanged,
+  const selectTarget = (target: string) => {
+    const previous = heading.current;
+    const side = previous?.closest('aside')?.parentElement;
+    onSelect(target);
+    // The keyed inspector is replaced; put focus on the new target rather than the document.
+    requestAnimationFrame(() => {
+      if (!previous || previous.isConnected || document.activeElement !== document.body) return;
+      const next = side?.querySelector<HTMLHeadingElement>('[data-selection-heading]');
+      if (next?.dataset.selectionHeading === target) next.focus({ preventScroll: true });
+    });
   };
   const save = async () => {
     setBusy(true);
@@ -163,16 +177,67 @@ export function NodeDrawer({
     }
   }
   return (
-    <aside aria-label="계보 노드 상세" className="workbench-panel cell-selection">
-      <header className="cell-sel-head">
-        <div className="min-w-0">
-          <p className="workbench-eyebrow">{lot ? '선택한 바이알' : '선택한 배양'}</p>
-          <h3 className="cell-sel-title">{node.label}</h3>
+    <aside aria-labelledby={`${id}-heading`} className="workbench-panel cell-selection">
+      <div onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !switching || e.defaultPrevented) return;
+        e.preventDefault();
+        targetToggle.current?.focus();
+        setSwitching(false);
+        setNextTarget('');
+      }}>
+        <header className="cell-sel-head">
+          <div className="min-w-0">
+            <p className="workbench-eyebrow">{lot ? '선택한 바이알' : '선택한 배양'}</p>
+            <h3 id={`${id}-heading`} ref={heading} tabIndex={-1} data-selection-heading={node.id} className="cell-sel-title">
+              {node.label}
+            </h3>
+          </div>
+          <button
+            type="button"
+            ref={targetToggle}
+            className={smallBtnCls}
+            aria-expanded={switching}
+            aria-controls={`${id}-target`}
+            onClick={() => {
+              setNextTarget('');
+              setSwitching(!switching);
+            }}
+          >
+            대상 변경
+          </button>
+        </header>
+        <div id={`${id}-target`} hidden={!switching} className="mt-3 border-t border-line pt-3">
+          {otherCultures && otherLots && (otherCultures.length + otherLots.length > 0 ? (
+            <form onSubmit={(e) => {
+              e.preventDefault();
+              if (nextTarget) selectTarget(nextTarget);
+            }}>
+              <Field label="다른 배양 / 바이알">
+                <select className={`${inputCls} min-w-0`} required value={nextTarget} onChange={(e) => setNextTarget(e.target.value)}>
+                  <option value="">대상을 선택하세요</option>
+                  {otherCultures.length > 0 && (
+                    <optgroup label="배양">
+                      {otherCultures.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label} · P{c.passage}{c.status !== 'active' ? ' (종료)' : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {otherLots.length > 0 && (
+                    <optgroup label="바이알">
+                      {otherLots.map((l) => (
+                        <option key={l.id} value={l.id}>{l.label} · {l.vialsRemaining} 바이알</option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </Field>
+              <button type="submit" className={smallBtnCls} disabled={!nextTarget}>선택 적용</button>
+            </form>
+          ) : <p className="cell-sel-empty">변경할 다른 대상이 없습니다.</p>)}
         </div>
-        <button className={smallBtnCls} onClick={onClose}>
-          기본 선택
-        </button>
-      </header>
+      </div>
       <ul className="cell-sel-chips" aria-label="배양 요약">
         {culture && (
           <li className="cell-chip" data-tone={CULTURE_TONES[culture.status]}>
@@ -183,6 +248,23 @@ export function NodeDrawer({
         {culture?.vessel && <li className="cell-chip">{culture.vessel}</li>}
         {selectedPlate !== undefined && <li className="cell-chip" data-tone="accent">plate {selectedPlate} 선택</li>}
       </ul>
+      {culture && (
+        <div className="cell-sel-actions" role="group" aria-label="배양 기록 작업">
+          {active && (
+            <button type="button" className={primaryBtnCls} aria-expanded={recordOpen === true} aria-controls={`${id}-record`} onClick={() => setRecordOpen(!recordOpen)}>
+              기록 추가
+            </button>
+          )}
+          <button type="button" className={active ? smallBtnCls : primaryBtnCls} aria-expanded={historyOpen} aria-controls={`${id}-history`} onClick={() => setHistoryOpen(!historyOpen)}>
+            {active ? '기록 보기' : '기존 기록 보기'}
+          </button>
+        </div>
+      )}
+      {lot && lot.vialsRemaining > 0 && (
+        <div className="cell-sel-actions">
+          <button type="button" className={primaryBtnCls} onClick={() => setDialog('thaw')}>해동</button>
+        </div>
+      )}
       <dl className="cell-sel-meta">
         <div>
           <dt>{lot ? (lot.origin === 'received' ? '입고' : '동결') : '시작'}</dt>
@@ -197,36 +279,14 @@ export function NodeDrawer({
           </div>
         )}
       </dl>
-      {lot ? lot.vialsRemaining > 0 && (
-        <div className="cell-sel-actions" role="group" aria-label="바이알 작업">
-          <button className={smallBtnCls} onClick={() => setDialog('thaw')}>
-            해동
-          </button>
+      {culture && active && (
+        <div id={`${id}-record`} hidden={!recordOpen} className="mt-3 border-t border-line pt-3">
+          {recordOpen !== null && <QuickRecord ws={ws} culture={culture} selectedPlate={selectedPlate} onSaved={onChanged} />}
         </div>
-      ) : culture!.status === 'active' ? (
-        <>
-          <div className="cell-sel-actions" role="group" aria-label="배양 작업">
-            <button className={smallBtnCls} onClick={() => setDialog('log')}>관찰 기록</button>
-            <button className={smallBtnCls} onClick={() => setDialog('feed')}>배지 교체</button>
-          </div>
-          <details className="cell-info-details">
-            <summary>추가 작업</summary>
-            <div className="cell-sel-actions">
-              {(['passage', 'freeze', 'end'] as const).map((kind, i) => (
-                <button key={kind} className={smallBtnCls} onClick={() => setDialog(kind)}>
-                  {i < 2 && selectedPlate !== undefined ? `plate ${selectedPlate} ${['계대', '동결'][i]}` : ['계대', '동결', '종료'][i]}
-                </button>
-              ))}
-            </div>
-          </details>
-        </>
-      ) : (
-        <div className="cell-sel-notice" role="note">
-          <Info aria-hidden size={14} />
-          <p>
-            <strong>종료된 배양</strong>
-            새 작업은 기록할 수 없습니다. 기존 기록과 배양 정보는 언제든 수정할 수 있습니다.
-          </p>
+      )}
+      {culture && (
+        <div id={`${id}-history`} hidden={!historyOpen} className="mt-3 border-t border-line pt-3">
+          {historyOpen && <CultureHistory cultureId={culture.id} ws={ws} logsState={logsState} onChanged={onChanged} />}
         </div>
       )}
       {lot?.vialsRemaining === 0 && (
@@ -295,8 +355,7 @@ export function NodeDrawer({
             </Field>
             {culture && culture.status !== 'active' && (
               <p className="mb-3 text-xs text-fg-muted">
-                {CULTURE_STATUS_LABELS[culture.status]} 상태는 아래 기록 목록의 {END_RECORD[culture.status]} 기록에서 일시·메모를 고치거나, 그 기록을
-                취소하면 다시 활성이 됩니다.
+                ‘기존 기록 보기’에서 {END_RECORD[culture.status]} 기록의 일시·메모를 수정하거나, 그 기록을 취소해 다시 활성으로 되돌릴 수 있습니다.
               </p>
             )}
           </>
@@ -345,7 +404,7 @@ export function NodeDrawer({
                 <li key={c.id}>
                   <article className="cell-rec" data-kind="thaw">
                     <header className="cell-rec-head">
-                      <button className="cell-text-button cell-rec-title" onClick={() => onSelect(c.id)}>
+                      <button className="cell-text-button cell-rec-title" onClick={() => selectTarget(c.id)}>
                         {c.label} · P{c.passage}
                       </button>
                       <span className="cell-chip" data-tone={CULTURE_TONES[c.status]}>
@@ -368,27 +427,10 @@ export function NodeDrawer({
           </ol>
         </>}</SelectionDetails>
       )}
-      {culture && (
-        <>
-          <ConfluencyTrend logs={logs} />
-          <SelectionDetails title={`선택한 배양의 기록 · ${logs.length}건`}>{() => <>
-            {logs.length === 0 && <p className="cell-sel-empty">아직 기록이 없습니다.</p>}
-            <ol className="cell-rec-list is-timeline">
-              {logs.map((l) => (
-                <li key={l.id}>
-                  <RecordCard log={l} ws={ws} onChanged={onChanged} />
-                </li>
-              ))}
-            </ol>
-          </>}</SelectionDetails>
-        </>
+      {dialog === 'thaw' && lot && lot.vialsRemaining > 0 && (
+        <ThawDialog line={line} lot={lot} profiles={profiles} onClose={() => setDialog(null)} onSaved={onChanged} />
       )}
-      {dialog === 'thaw' && <ThawDialog {...props} />}
-      {(dialog === 'log' || dialog === 'feed') && <LogDialog {...props} logType={dialog === 'feed' ? 'medium_change' : 'observation'} />}
-      {dialog === 'passage' && <PassageDialog {...props} />}
-      {dialog === 'freeze' && <FreezeDialog {...props} />}
-      {dialog === 'end' && <EndCultureDialog {...props} />}
-      {dialog === 'plates' && culture && <DiscardPlatesDialog culture={culture} onClose={() => setDialog(null)} onSaved={onChanged} />}
+      {dialog === 'plates' && culture && active && <DiscardPlatesDialog culture={culture} onClose={() => setDialog(null)} onSaved={onChanged} />}
       {dialog === 'delete' && culture && (
         <DeleteCultureDialog
           culture={culture}
@@ -401,6 +443,38 @@ export function NodeDrawer({
         />
       )}
     </aside>
+  );
+}
+
+function CultureHistory({ cultureId, ws, logsState, onChanged }: {
+  cultureId: string;
+  ws: LineageWorkspace;
+  logsState: LogsState;
+  onChanged(): void;
+}) {
+  const logs = logsState === 'ready' ? ws.logs.filter((log) => log.cultureId === cultureId) : null;
+  return (
+    <section aria-label="배양 기록">
+      <div className="cell-sel-heading">
+        <h4>배양 기록</h4>
+        {logs && <span>{logs.length}건</span>}
+      </div>
+      {logsState === 'loading' && <p role="status" className="cell-sel-empty">기록을 불러오는 중입니다.</p>}
+      {logsState === 'error' && <p role="alert" className="cell-sel-empty">기록을 불러오지 못했습니다.</p>}
+      {!!logs?.length && (
+        <>
+          <ConfluencyTrend logs={logs} />
+          <ol className="cell-rec-list is-timeline">
+            {logs.map((log) => (
+              <li key={log.id}>
+                <RecordCard log={log} ws={ws} onChanged={onChanged} />
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+      {logs?.length === 0 && <p className="cell-sel-empty">아직 기록이 없습니다.</p>}
+    </section>
   );
 }
 

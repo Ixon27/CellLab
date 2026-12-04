@@ -6,19 +6,18 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import type { CellLineDetailDto, CellLineLogDto, LotDto } from '../../shared/cell-line';
 import type { LineageGraph, LineageNode } from '../../shared/lineage';
 import { PLATE_STATUS_LABELS, RECOVERY_LABELS, type PlateStatus } from '../../shared/culture-operations';
-import { inputCls, smallBtnCls } from '../components/Dialog';
+import { inputCls, primaryBtnCls, smallBtnCls } from '../components/Dialog';
 import { LoadError } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
 import { LineageGraphPanel } from './LineageGraphPanel';
 import { CULTURE_STATUS_LABELS, NodeDrawer } from './NodeDrawer';
 import { ReceiveCultureDialog, ReceiveLotDialog, ThawDialog } from './dialogs/CultureDialogs';
 import { JournalNote } from './JournalNote';
-import { QuickRecord } from './QuickRecord';
 import { logLabels, OperationLogDialog, RecordActions, type LineageWorkspace } from './RecordActions';
 import { recordDateParts, RecordBadge } from './record-display';
 import './lineage-workspace.css';
 
-type StockNode = Node<{ work: LineageNode; status: string; detail: string; plates: number; expanded: boolean; onToggle(): void }, 'lineage'>;
+type StockNode = Node<{ work: LineageNode; status: string; detail: string | null; plates: number; expanded: boolean; onToggle(): void }, 'lineage'>;
 type PlateNode = Node<{ cultureId: string; no: number; status: PlateStatus }, 'plate'>;
 type FlowNode = StockNode | PlateNode;
 /** An edge carries the record of the operation that drew it, so clicking it opens that record. */
@@ -32,9 +31,10 @@ function StockCard({ data, selected }: NodeProps<StockNode>) {
   return (
     <div className={`cell-graph-node ${selected ? 'is-selected' : ''}`}>
       <Handle type="target" position={Position.Left} />
+      <strong title={n.label}>{n.label}</strong>
       <div className="cell-node-meta">
-        {n.kind === 'lot' ? <TestTube size={12} /> : <FlaskConical size={12} />}
-        <span className={`cell-status-dot status-${n.status}`} />
+        {n.kind === 'lot' ? <TestTube size={12} aria-hidden /> : <FlaskConical size={12} aria-hidden />}
+        <span aria-hidden className={`cell-status-dot status-${n.status}`} />
         <span className="cell-node-status" title={data.status}>{data.status}</span>
         {!!n.protocolChangedRecords && (
           <span className="cell-node-sop" title={`프로토콜 단계를 바꿔 수행한 기록 ${n.protocolChangedRecords}건`}>
@@ -57,8 +57,7 @@ function StockCard({ data, selected }: NodeProps<StockNode>) {
           </button>
         )}
       </div>
-      <strong title={n.label}>{n.label}</strong>
-      <p title={data.detail}>{data.detail}</p>
+      {data.detail && <p title={data.detail}>{data.detail}</p>}
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -184,21 +183,22 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
     () => [
       ...visible.map((work): StockNode => {
         const lot = lotsById.get(work.id);
-        const culture = culturesById.get(work.id);
-        const status = `${work.kind === 'lot' ? '바이알' : CULTURE_STATUS_LABELS[work.status as keyof typeof CULTURE_STATUS_LABELS]} · P${work.passage ?? '미정'}`;
+        const state = work.kind === 'lot' ? '바이알' : CULTURE_STATUS_LABELS[work.status as keyof typeof CULTURE_STATUS_LABELS];
+        const status = `${work.passage == null ? '계대 미정' : `P${work.passage}`} · ${state}`;
+        const detail = lot
+          ? `${lot.vialsRemaining}/${lot.vialsInitial} vial${lot.location ? ` · ${lot.location}` : ''}`
+          : work.lastConfluency == null ? null : `덮임률 ${work.lastConfluency}%`;
         return {
           id: work.id,
           type: 'lineage',
           ...NODE_SIZE.lineage,
-          ariaLabel: `${work.label} · ${status}`,
+          ariaLabel: `${work.label} · ${status}${detail ? ` · ${detail}` : ''}`,
           selected: work.id === selectedCanvasId,
           position: positions.get(work.id)!,
           data: {
             work,
             status,
-            detail: lot
-              ? `${lot.vialsRemaining}/${lot.vialsInitial} vial · ${lot.location || '위치 미정'}`
-              : `${culture?.vessel ?? ''} · ${work.lastConfluency != null ? `${work.lastConfluency}%` : '관찰값 없음'}`,
+            detail,
             plates: multiPlate.get(work.id)?.length ?? 1,
             expanded: expanded.has(work.id),
             onToggle: () => toggle(work.id),
@@ -310,22 +310,12 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             if (edge.data?.logId) setEditingOperation(edge.data.logId);
           }}
         />
-        <div className="cell-workspace-side">
-          <QuickRecord
-            line={line}
-            cultures={cultures}
-            lots={lots}
-            profiles={profiles}
-            selected={selected}
-            selectedPlate={selectedPlate}
-            onSelect={selectNode}
-            onSaved={changed}
-            onReceive={() => setDialog('culture')}
-          />
+        <div className="cell-workspace-side nokey">
           {lot || culture ? (
             <NodeDrawer
-              key={selected}
+              key={plateId ?? selected}
               ws={ws}
+              logsState={logsData ? 'ready' : logsError ? 'error' : 'loading'}
               lot={lot}
               culture={culture}
               selectedPlate={selectedPlate}
@@ -336,7 +326,15 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
           ) : (
             <section className="workbench-panel cell-selection">
               <h3>선택한 배양</h3>
-              <p className="cell-empty">계보 또는 기록표에서 배양을 선택하세요.</p>
+              {cultures.length || lots.length ? <p className="cell-help">계보 또는 기록표에서 대상을 선택하세요.</p> : (
+                <>
+                  <p className="cell-help">아직 등록된 배양이나 바이알이 없습니다.</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button type="button" className={primaryBtnCls} onClick={() => setDialog('culture')}>배양 상태로 입고</button>
+                    <button type="button" className={smallBtnCls} onClick={() => setDialog('lot')}>stock 입고</button>
+                  </div>
+                </>
+              )}
             </section>
           )}
         </div>

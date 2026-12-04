@@ -1,0 +1,10 @@
+/* Align to this row's named trigger; the native top layer escapes the scroll container. */
+.cell-record-menu {
+  position: fixed;
+  inset: auto;
+  top: anchor(bottom);
+  right: anchor(right);
+  margin: 4px 0 0;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  position-visibility: anchors-visible;
+}
