@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { BookOpen, FileUp, Plus } from 'lucide-react';
 import type { ProtocolProvenance } from '../../shared/protocol';
@@ -7,6 +7,7 @@ import { btnCls, Dialog, Field, inputCls, primaryBtnCls } from '../components/Di
 import { ProtocolDocumentEditor } from '../components/ProtocolDocumentEditor';
 import { useToast } from '../components/Toast';
 import { PageHeader } from '../components/Workbench';
+import { useApiResource } from '../state/useApiResource';
 
 export const PROTOCOL_CATEGORIES = [
   { value: 'culture_sop', label: '배양 SOP' },
@@ -33,32 +34,18 @@ export interface ProtocolDocument extends ProtocolSummary {
 
 export function Protocols() {
   const [filter, setFilter] = useState('');
-  const [items, setItems] = useState<ProtocolSummary[]>([]);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
+  const { data: items, error, loading, reload } = useApiResource<ProtocolSummary[]>(`/api/protocols${filter ? `?category=${filter}` : ''}`);
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState('other');
   const [body, setBody] = useState('');
-  const [importKind, setImportKind] = useState('other');
+  const [pendingImport, setPendingImport] = useState<{ file: File; category: string } | null>(null);
+  const [importError, setImportError] = useState('');
+  const sendingFile = useRef(false);
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [, navigate] = useLocation();
   const toast = useToast();
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      setItems(await api<ProtocolSummary[]>(`/api/protocols${filter ? `?category=${filter}` : ''}`));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '프로토콜을 불러오지 못했습니다');
-    } finally {
-      setLoading(false);
-    }
-  }, [filter]);
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   async function create() {
     setBusy(true);
@@ -73,19 +60,23 @@ export function Protocols() {
     }
   }
 
-  async function importFile(file: File) {
+  async function importFile() {
+    if (!pendingImport || sendingFile.current) return;
+    sendingFile.current = true;
+    setImportError('');
     setBusy(true);
     const form = new FormData();
-    form.set('file', file);
-    form.set('category', importKind);
+    form.set('file', pendingImport.file);
+    form.set('category', pendingImport.category);
     try {
       const doc = await api<ProtocolDocument>('/api/protocols/import', { method: 'POST', body: form });
+      setPendingImport(null);
       navigate(`/protocols/${doc.id}`);
     } catch (e) {
-      toast(e instanceof Error ? e.message : '파일을 가져오지 못했습니다', { tone: 'error' });
+      setImportError(e instanceof Error ? e.message : '파일을 가져오지 못했습니다');
     } finally {
       setBusy(false);
-      if (fileInput.current) fileInput.current.value = '';
+      sendingFile.current = false;
     }
   }
 
@@ -123,19 +114,9 @@ export function Protocols() {
           </select>
         </label>
         <div className="flex-1" />
-        <label className="flex items-center gap-2 text-[12.5px] text-fg-muted">
-          가져올 분류
-          <select className={`${inputCls} w-36`} value={importKind} onChange={(e) => setImportKind(e.target.value)}>
-            {PROTOCOL_CATEGORIES.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </label>
         <button className={btnCls} disabled={busy} onClick={() => fileInput.current?.click()}>
           <FileUp size={14} />
-          파일 가져오기 (.docx/.md/.txt)
+          파일 가져오기
         </button>
         <input
           ref={fileInput}
@@ -144,20 +125,23 @@ export function Protocols() {
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
-            if (file) void importFile(file);
+            e.target.value = '';
+            if (!file) return;
+            setImportError('');
+            setPendingImport({ file, category: filter || 'other' });
           }}
         />
       </div>
       {error ? (
         <div role="alert" className="text-danger">
           {error}{' '}
-          <button className={btnCls} onClick={() => void load()}>
+          <button className={btnCls} onClick={reload}>
             다시 시도
           </button>
         </div>
       ) : loading ? (
         <p className="text-fg-muted">불러오는 중…</p>
-      ) : items.length === 0 ? (
+      ) : !items?.length ? (
         <p className="rounded-xl border border-dashed border-line p-10 text-center text-fg-muted">
           프로토콜을 만들거나 문서 파일을 가져오세요.
         </p>
@@ -192,6 +176,24 @@ export function Protocols() {
             </Link>
           ))}
         </div>
+      )}
+      {pendingImport && (
+        <Dialog title="프로토콜 파일 가져오기" onClose={() => setPendingImport(null)} dismissible={!busy}
+          footer={close => <>
+            <button type="button" className={btnCls} disabled={busy} onClick={close}>취소</button>
+            <button type="button" className={primaryBtnCls} disabled={busy} onClick={() => void importFile()}>
+              {busy ? '가져오는 중…' : '가져오기'}
+            </button>
+          </>}>
+          <p className="mb-4 break-words text-sm font-medium">{pendingImport.file.name}</p>
+          <Field label="가져올 분류">
+            <select className={inputCls} value={pendingImport.category} disabled={busy}
+              onChange={e => setPendingImport({ ...pendingImport, category: e.target.value })}>
+              {PROTOCOL_CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+            </select>
+          </Field>
+          {importError && <p role="alert" className="mt-3 text-sm text-danger">{importError}</p>}
+        </Dialog>
       )}
       {creating && (
         <Dialog

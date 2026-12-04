@@ -1,6 +1,6 @@
 import * as Plot from '@observablehq/plot';
 import { Info } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { formatCount } from '../../shared/cell-count';
 import type { CultureDto, LogDto, LotDto } from '../../shared/cell-line';
 import type { CultureVesselUse } from '../../shared/lab-products';
@@ -38,6 +38,16 @@ const END_RECORD: Record<Exclude<CultureDto['status'], 'active'>, string> = {
   discarded: '폐기',
   contaminated: '오염',
 };
+
+function SelectionDetails({ title, children }: { title: string; children: () => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="cell-info-details" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>{title}</summary>
+      {open && children()}
+    </details>
+  );
+}
 
 export function NodeDrawer({
   ws,
@@ -170,7 +180,7 @@ export function NodeDrawer({
           </li>
         )}
         <li className="cell-chip">P{node.passage ?? '미정'}</li>
-        {culture && <li className="cell-chip">{culture.vessel}</li>}
+        {culture?.vessel && <li className="cell-chip">{culture.vessel}</li>}
         {selectedPlate !== undefined && <li className="cell-chip" data-tone="accent">plate {selectedPlate} 선택</li>}
       </ul>
       <dl className="cell-sel-meta">
@@ -178,6 +188,8 @@ export function NodeDrawer({
           <dt>{lot ? (lot.origin === 'received' ? '입고' : '동결') : '시작'}</dt>
           <dd title={new Date(startedAt).toLocaleString('ko-KR')}>{formatRecordDate(startedAt)}</dd>
         </div>
+        {lot && <div><dt>재고</dt><dd>{lot.vialsRemaining} / {lot.vialsInitial} 바이알</dd></div>}
+        {lot?.location && <div><dt>보관 위치</dt><dd>{lot.location}</dd></div>}
         {culture?.endNote && (
           <div>
             <dt>종료 메모</dt>
@@ -185,26 +197,29 @@ export function NodeDrawer({
           </div>
         )}
       </dl>
-      {lot ? (
+      {lot ? lot.vialsRemaining > 0 && (
         <div className="cell-sel-actions" role="group" aria-label="바이알 작업">
-          <button className={smallBtnCls} disabled={lot.vialsRemaining === 0} onClick={() => setDialog('thaw')}>
+          <button className={smallBtnCls} onClick={() => setDialog('thaw')}>
             해동
           </button>
         </div>
       ) : culture!.status === 'active' ? (
-        <div className="cell-sel-actions" role="group" aria-label="배양 작업">
-          <button className={smallBtnCls} onClick={() => setDialog('log')}>
-            관찰 기록
-          </button>
-          <button className={smallBtnCls} onClick={() => setDialog('feed')}>
-            배지 교체
-          </button>
-          {(['passage', 'freeze', 'end'] as const).map((kind, i) => (
-            <button key={kind} className={smallBtnCls} onClick={() => setDialog(kind)}>
-              {i < 2 && selectedPlate !== undefined ? `plate ${selectedPlate} ${['계대', '동결'][i]}` : ['계대', '동결', '종료'][i]}
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="cell-sel-actions" role="group" aria-label="배양 작업">
+            <button className={smallBtnCls} onClick={() => setDialog('log')}>관찰 기록</button>
+            <button className={smallBtnCls} onClick={() => setDialog('feed')}>배지 교체</button>
+          </div>
+          <details className="cell-info-details">
+            <summary>추가 작업</summary>
+            <div className="cell-sel-actions">
+              {(['passage', 'freeze', 'end'] as const).map((kind, i) => (
+                <button key={kind} className={smallBtnCls} onClick={() => setDialog(kind)}>
+                  {i < 2 && selectedPlate !== undefined ? `plate ${selectedPlate} ${['계대', '동결'][i]}` : ['계대', '동결', '종료'][i]}
+                </button>
+              ))}
+            </div>
+          </details>
+        </>
       ) : (
         <div className="cell-sel-notice" role="note">
           <Info aria-hidden size={14} />
@@ -223,8 +238,7 @@ export function NodeDrawer({
           </p>
         </div>
       )}
-      <details className="cell-info-details" open={lot?.vialsRemaining === 0 || undefined}>
-        <summary>정보 수정 · 배양 조건 연결</summary>
+      <SelectionDetails title="정보 수정 · 배양 조건 연결">{() => <>
         <Field label="라벨">
           <input className={inputCls} value={label} onChange={(e) => setLabel(e.target.value)} />
         </Field>
@@ -298,7 +312,7 @@ export function NodeDrawer({
             {lot ? (lot.origin === 'frozen' ? '동결 취소 · stock 삭제' : 'stock 삭제') : culture?.parentLotId ? '해동 취소 · 배양 삭제' : '배양 삭제'}
           </button>
         </div>
-      </details>
+      </>}</SelectionDetails>
       {lot && <LotRecoveryPanel key={lot.id} lot={lot} onSaved={onChanged} />}
       {culture && culture.plates.length > 1 && (
         <section className="cell-sel-plates" aria-label="plate 상태">
@@ -322,11 +336,7 @@ export function NodeDrawer({
         </section>
       )}
       {lot && (
-        <section className="cell-sel-section">
-          <div className="cell-sel-heading">
-            <h4>이 stock에서 해동한 배양</h4>
-            {thawedFrom.length > 0 && <span>{thawedFrom.length}개</span>}
-          </div>
+        <SelectionDetails title={`이 stock에서 해동한 배양 · ${thawedFrom.length}개`}>{() => <>
           {thawedFrom.length === 0 && <p className="cell-sel-empty">아직 해동한 배양이 없습니다.</p>}
           <ol className="cell-rec-list">
             {thawedFrom.map((c) => {
@@ -356,16 +366,12 @@ export function NodeDrawer({
               );
             })}
           </ol>
-        </section>
+        </>}</SelectionDetails>
       )}
       {culture && (
         <>
           <ConfluencyTrend logs={logs} />
-          <section className="cell-sel-section">
-            <div className="cell-sel-heading">
-              <h4>기록 목록</h4>
-              {logs.length > 0 && <span>{logs.length}건 · 최신순</span>}
-            </div>
+          <SelectionDetails title={`선택한 배양의 기록 · ${logs.length}건`}>{() => <>
             {logs.length === 0 && <p className="cell-sel-empty">아직 기록이 없습니다.</p>}
             <ol className="cell-rec-list is-timeline">
               {logs.map((l) => (
@@ -374,7 +380,7 @@ export function NodeDrawer({
                 </li>
               ))}
             </ol>
-          </section>
+          </>}</SelectionDetails>
         </>
       )}
       {dialog === 'thaw' && <ThawDialog {...props} />}

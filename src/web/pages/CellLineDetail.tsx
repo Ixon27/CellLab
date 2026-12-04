@@ -10,6 +10,7 @@ import { LoadError } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
 import { CellLineInfoForm } from '../cells/CellLineInfoForm';
 import type { LineForm } from '../cells/CellLineInfoForm';
+import { CellLineInfoSummary, CellLineSourceLink } from '../cells/CellLineInfoSummary';
 import { ProfileEditor } from '../cells/ProfileEditor';
 import { LineageView } from '../cells/LineageView';
 import { LiteraturePanel } from '../cells/LiteraturePanel';
@@ -50,12 +51,14 @@ export function CellLineDetail({ id }: { id: string }) {
   const path = `/api/cell-lines/${routeId}`;
   const { data, error, loading, reload } = useApiResource<CellLineDetailDto>(path);
   const [draft, setDraft] = useState<LineForm | null>(null);
-  const [savedLine, setSavedLine] = useState<CellLineDto | null>(null);
-  // Keep the saved values visible until the refresh catches up, without touching a newer draft.
-  const detail = useMemo(
-    () => data && savedLine && savedLine.updatedAt > data.line.updatedAt ? { ...data, line: savedLine } : data,
-    [data, savedLine],
-  );
+  const [savedLine, setSavedLine] = useState<{ line: CellLineDto; previous: CellLineDto | undefined } | null>(null);
+  // Show the mutation response immediately, even if it shares a timestamp with the old snapshot.
+  const detail = useMemo(() => {
+    if (!data || !savedLine) return data;
+    return savedLine.previous === data.line || savedLine.line.updatedAt > data.line.updatedAt
+      ? { ...data, line: savedLine.line }
+      : data;
+  }, [data, savedLine]);
   const [deleting, setDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
@@ -64,6 +67,7 @@ export function CellLineDetail({ id }: { id: string }) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const pending = useRef<Mutation | null>(null);
   const active = useRef(false);
+  const infoHeading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     active.current = true;
     return () => { active.current = false; };
@@ -76,6 +80,11 @@ export function CellLineDetail({ id }: { id: string }) {
   const search = useSearch();
   const params = new URLSearchParams(search);
   const tab = selectedTab(params);
+  useLayoutEffect(() => {
+    if (tab === 'info') return;
+    setDraft(null);
+    setDeleting(false);
+  }, [tab]);
   const q = params.get('q');
   const libraryHref = q === null ? '/cells' : `/cells?${new URLSearchParams({ q })}`;
   const toast = useToast();
@@ -103,9 +112,9 @@ export function CellLineDetail({ id }: { id: string }) {
     pending.current = 'save';
     setBusy('save');
     try {
-      const saved = await api<CellLineDto>(path, { method: 'PUT', json: infoValues(form) });
+      const saved = await api<CellLineDto>(path, { method: 'PUT', json: form });
       if (!isCurrent()) return;
-      setSavedLine(saved);
+      setSavedLine({ line: saved, previous: data?.line });
       setDraft((current) => current === draft ? null : current);
       reload();
       toast('세포주 정보를 저장했습니다');
@@ -149,7 +158,6 @@ export function CellLineDetail({ id }: { id: string }) {
       </div>
     );
   }
-  const form = draft ?? detail.line;
   const plate = params.get('plate');
   return (
     <div className="cell-detail-page">
@@ -186,7 +194,11 @@ export function CellLineDetail({ id }: { id: string }) {
         </div>
       </header>
       {error && <LoadError message={error} onRetry={reload} />}
-      {detail.line.caution && <div className="rounded-lg bg-danger-soft p-3 text-danger">{detail.line.caution}</div>}
+      {detail.line.caution && (
+        <div role="note" aria-label="주의 사항" className="rounded-lg bg-danger-soft p-3 whitespace-pre-wrap wrap-anywhere text-danger">
+          {detail.line.caution}
+        </div>
+      )}
       <div id="cell-culture-summary" hidden={!summaryOpen}>
         {summaryOpen && <CurrentCultureSummary detail={detail} />}
       </div>
@@ -198,30 +210,75 @@ export function CellLineDetail({ id }: { id: string }) {
         ))}
       </nav>
       {tab === 'info' && (
-        <>
-          <CellLineInfoForm value={form} onChange={setDraft} />
-          <div className="flex flex-wrap gap-2">
-            <button className={primaryBtnCls} disabled={busy !== null} onClick={() => void save(form)}>
-              {busy === 'save' ? '저장 중…' : '저장'}
-            </button>
-            {form.providerUrl && (
-              <button className={btnCls} onClick={() => window.open(form.providerUrl!, '_blank')}>
-                분양처 페이지 열기
+        <section aria-labelledby="cell-line-info-title" className="grid gap-4">
+          <header className="flex items-center justify-between gap-2">
+            <h2 id="cell-line-info-title" ref={infoHeading} tabIndex={-1} className="text-base font-semibold">
+              {draft ? '세포주 정보 편집' : '세포주 정보'}
+            </h2>
+            {!draft && (
+              <button
+                type="button"
+                className={primaryBtnCls}
+                disabled={busy !== null}
+                onClick={() => {
+                  infoHeading.current?.focus();
+                  setDraft(infoValues(detail.line));
+                }}
+              >
+                편집
               </button>
             )}
-            <button
-              className={`${dangerBtnCls} ml-auto`}
-              disabled={busy !== null}
-              onClick={() => {
-                setConfirm('');
-                setDeleteError(null);
-                setDeleting(true);
-              }}
-            >
-              세포주 삭제
-            </button>
-          </div>
-        </>
+          </header>
+          {draft ? (
+            <>
+              <fieldset disabled={busy !== null} className="min-w-0">
+                <CellLineInfoForm value={draft} onChange={setDraft} />
+              </fieldset>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={primaryBtnCls}
+                  disabled={busy !== null}
+                  onClick={() => {
+                    infoHeading.current?.focus();
+                    void save(draft);
+                  }}
+                >
+                  {busy === 'save' ? '저장 중…' : '저장'}
+                </button>
+                <button
+                  type="button"
+                  className={btnCls}
+                  disabled={busy !== null}
+                  onClick={() => {
+                    infoHeading.current?.focus();
+                    setDraft(null);
+                  }}
+                >
+                  취소
+                </button>
+                <CellLineSourceLink url={draft.providerUrl} action />
+              </div>
+              <details className="rounded-xl border border-line p-4">
+                <summary className="cursor-pointer text-sm font-medium">세포주 관리</summary>
+                <button
+                  type="button"
+                  className={`${dangerBtnCls} mt-3`}
+                  disabled={busy !== null}
+                  onClick={() => {
+                    setConfirm('');
+                    setDeleteError(null);
+                    setDeleting(true);
+                  }}
+                >
+                  세포주 삭제
+                </button>
+              </details>
+            </>
+          ) : (
+            <CellLineInfoSummary line={detail.line} />
+          )}
+        </section>
       )}
       {tab === 'profiles' && (
         <ProfileEditor
@@ -261,21 +318,32 @@ export function CellLineDetail({ id }: { id: string }) {
         />
       )}
       {exporting && <NotebookExportDialog line={detail.line} cultures={detail.cultures} onClose={() => setExporting(false)} />}
-      {deleting && (
+      {tab === 'info' && draft && deleting && (
         <Dialog
           title="세포주 삭제"
           dismissible={busy !== 'delete'}
           onClose={() => { if (pending.current !== 'delete') setDeleting(false); }}
-          footer={
-            <button className={solidDangerBtnCls} disabled={confirm !== detail.line.name || busy !== null} onClick={remove}>
-              {busy === 'delete' ? '삭제 중…' : '영구 삭제'}
-            </button>
-          }
+          footer={(close) => (
+            <>
+              <button type="button" className={btnCls} disabled={busy === 'delete'} onClick={close}>취소</button>
+              <button type="button" className={solidDangerBtnCls} disabled={confirm !== detail.line.name || busy !== null} onClick={remove}>
+                {busy === 'delete' ? '삭제 중…' : '영구 삭제'}
+              </button>
+            </>
+          )}
         >
-          <p className="mb-3 text-sm">
+          <p id="cell-line-delete-warning" className="mb-3 text-sm">
             이 세포주의 배양 조건·바이알 재고·배양 계보·관찰 기록·문헌 비교 보고서가 영구 삭제됩니다. 별도 저장된 Bradford 정량, Western 실험과 프로토콜은 삭제되지 않습니다. 정량 데이터에 남은 배양 연결은 더 이상 열 수 없습니다. 확인하려면 세포주 이름을 입력하세요: {detail.line.name}
           </p>
-          <input className={inputCls} value={confirm} onChange={(e) => setConfirm(e.target.value)} disabled={busy === 'delete'} aria-label="삭제할 세포주 이름" />
+          <input
+            autoFocus
+            className={inputCls}
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            disabled={busy === 'delete'}
+            aria-label="삭제할 세포주 이름"
+            aria-describedby="cell-line-delete-warning"
+          />
           {deleteError && <p role="alert" className="mt-2 text-sm text-danger">{deleteError}</p>}
         </Dialog>
       )}

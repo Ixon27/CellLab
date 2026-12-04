@@ -1,4 +1,4 @@
-/* Type scale for the cell workspace: 11 caption · 12 small · 13 body · 15 title · 20 display. No other sizes. */
+/* Type scale: 11 caption · 12 small · 13 body · 15 heading · 16 graph label · 20 display. */
 .ghost-shell .app-header {
   height: 46px;
   padding: 0;
@@ -146,6 +146,9 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
 }
+.cell-detail-page:has(.cell-workspace) {
+  max-width: none;
+}
 .cell-detail-header {
   display: flex;
   flex-wrap: wrap;
@@ -214,6 +217,7 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   display: grid;
   gap: 14px;
   min-width: 0;
+  container-type: inline-size;
   font-size: 13px;
 }
 .cell-overview-stats .cell-detail-actions {
@@ -223,19 +227,23 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 }
 .cell-workspace-columns {
   display: grid;
-  grid-template-columns: clamp(300px, 27vw, 380px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 27%, 380px);
+  grid-template-areas:
+    "graph side"
+    "journal side";
+  grid-template-rows: auto 1fr;
   align-items: start;
   gap: 16px;
 }
 /* Three weights only (400/500/600): browser-default bold would add a fourth. */
-:is(.cell-workspace, .cell-detail-page) :is(strong, b) {
+:is(.cell-workspace, .cell-detail-page, .cell-lineage-graph) :is(strong, b) {
   font-weight: 600;
 }
-.cell-workspace-main,
 .cell-workspace-side {
   display: grid;
   gap: 14px;
   min-width: 0;
+  grid-area: side;
 }
 /* The side column follows the journal as it scrolls; it scrolls on its own when taller than the window. */
 .cell-workspace-side {
@@ -247,6 +255,12 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   overflow-y: auto;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
+}
+.cell-ws-graph {
+  grid-area: graph;
+}
+.cell-ws-journal {
+  grid-area: journal;
 }
 .cell-panel-heading {
   min-height: 44px;
@@ -264,6 +278,7 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   font-weight: 600;
 }
 .cell-panel-heading h3 {
+  font-size: 15px;
   margin-right: auto;
 }
 .cell-panel-heading span,
@@ -271,24 +286,94 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   font-size: 11px;
   color: var(--pr-fg-muted);
 }
-.cell-panel-heading label {
+.cell-lineage-graph {
+  color: var(--pr-fg);
+  font-size: 13px;
+  min-width: 0;
+}
+.cell-graph-heading {
+  gap: 8px;
+}
+.cell-graph-heading .cell-graph-heading-title {
+  margin-right: auto;
+  font-size: 13px;
+  font-weight: 500;
+}
+.cell-graph-options:not([hidden]) {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--pr-line);
+}
+.cell-graph-options > div,
+.cell-graph-options label {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+}
+.cell-graph-options label {
+  margin-right: 4px;
+}
+.cell-graph-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--pr-line);
+}
+.cell-graph-navigation button {
+  min-width: 28px;
+  min-height: 28px;
 }
 .cell-graph {
-  height: 390px;
+  height: clamp(330px, 52dvh, 580px);
   position: relative;
   min-width: 0;
+}
+.pr-scrim:has(.cell-graph-focus) {
+  padding: 46px 18px 18px;
+}
+:root .pr-dialog:has(.cell-graph-focus) {
+  height: 100%;
+  max-height: none;
+  /* Shared record dialogs have a fixed inline max-width; the graph uses the available window. */
+  max-width: none !important;
+  background: var(--pr-raised);
+}
+.pr-dialog > :has(> .cell-graph-focus) {
+  padding: 0;
+}
+.cell-graph-focus,
+.cell-graph-focus > div,
+.cell-graph-focus .cell-lineage-graph {
+  height: 100%;
+}
+.cell-graph-focus .cell-lineage-graph {
+  display: flex;
+  flex-direction: column;
+}
+.cell-graph-focus .cell-graph {
+  flex: 1;
+  min-height: 150px;
+  height: auto;
+}
+.cell-graph-focus .cell-graph-heading {
+  border-top: 1px solid var(--pr-line);
 }
 .cell-graph-empty {
   position: absolute;
   inset: 0;
   display: grid;
+  margin: 0;
+  padding: 0 18px;
+  text-align: center;
   place-items: center;
   pointer-events: none;
   z-index: 1;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--pr-fg-muted);
 }
 .cell-graph .react-flow__pane {
@@ -299,27 +384,24 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 }
 .cell-graph .react-flow__edge-text {
   fill: var(--pr-fg-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .cell-graph .react-flow__edge-textbg {
   fill: var(--pr-surface);
 }
-.cell-graph .react-flow__controls {
-  box-shadow: 0 1px 2px #1828600f;
-  border: 1px solid var(--pr-line);
-  border-radius: 8px;
-  overflow: hidden;
+.cell-graph .react-flow__node:focus-visible {
+  outline: 2px solid var(--pr-accent);
+  outline-offset: 4px;
+  border-radius: 10px;
 }
-.cell-graph .react-flow__controls-button {
-  background: var(--pr-surface);
-  color: var(--pr-fg);
-  border-color: var(--pr-line);
-  fill: currentColor;
+.cell-graph .react-flow__edge.is-editable:focus-visible .react-flow__edge-path {
+  stroke: var(--pr-accent);
+  stroke-width: 2;
 }
 .cell-graph-node {
-  width: 180px;
-  height: 82px;
-  padding: 10px 11px;
+  width: 100%;
+  height: 100%;
+  padding: 9px 11px;
   background: var(--pr-surface);
   border: 1px solid var(--pr-line);
   border-radius: 10px;
@@ -341,8 +423,8 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   color: var(--pr-fg);
 }
 .cell-graph-plate {
-  width: 128px;
-  height: 40px;
+  width: 100%;
+  height: 100%;
   padding: 5px 9px;
   display: flex;
   align-items: center;
@@ -351,12 +433,12 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   background: var(--pr-surface);
   border: 1px dashed var(--pr-line-strong);
   border-radius: 8px;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--pr-fg);
 }
 .cell-graph-plate span {
   color: var(--pr-fg-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .cell-graph-plate.is-selected {
   border-style: solid;
@@ -384,16 +466,19 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   outline-offset: 1px;
 }
 .cell-graph-node strong {
-  display: block;
-  font-size: 13px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.15;
   font-weight: 600;
   margin: 5px 0 3px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: keep-all;
 }
 .cell-graph-node p {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--pr-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -403,8 +488,16 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--pr-fg-muted);
+}
+.cell-node-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cell-node-meta :is(svg, button, .cell-node-sop, .cell-status-dot) {
+  flex: none;
 }
 .cell-node-sop {
   margin-left: auto;
@@ -412,6 +505,7 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   border-radius: 999px;
   background: var(--pr-warning-soft);
   color: var(--pr-warning);
+  font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -446,17 +540,22 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 }
 .cell-table-scroll {
   overflow-x: auto;
+  max-width: 100%;
+}
+.cell-table-scroll:focus-visible {
+  outline: 2px solid var(--pr-accent);
+  outline-offset: -2px;
 }
 .cell-workspace-table {
   width: 100%;
   border-collapse: collapse;
   text-align: left;
-  font-size: 12px;
+  font-size: 13px;
 }
 .cell-workspace-table th {
   color: var(--pr-fg-muted);
-  font-weight: 600;
-  font-size: 11px;
+  font-weight: 500;
+  font-size: 12px;
   white-space: nowrap;
   background: var(--pr-sunken);
 }
@@ -509,12 +608,6 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   display: flex;
   gap: 4px;
   white-space: nowrap;
-  transition: opacity 120ms ease-out;
-}
-@media (prefers-reduced-motion: reduce) {
-  .cell-row-actions {
-    transition: none;
-  }
 }
 .cell-row-actions button {
   padding: 3px 6px;
@@ -526,18 +619,18 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   color: var(--pr-fg-muted);
   border-color: var(--pr-line);
 }
-/* Row actions appear on the row being pointed at, focused or selected (keyboard focus reveals them too). */
-@media (hover: hover) and (pointer: fine) {
-  .cell-workspace-table tbody tr:not(:hover, :focus-within, .is-selected) .cell-row-actions {
-    opacity: 0;
-  }
+/* Keep actions discoverable without adding a grid of outlined buttons to the journal. */
+.cell-workspace-table .cell-row-actions button:not(:hover, :focus-visible) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--pr-fg-muted);
 }
 .cell-journal-table .cell-day-row th {
   padding: 14px 10px 6px;
   height: auto;
   background: transparent;
   color: var(--pr-fg);
-  font-size: 12px;
+  font-size: 15px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -547,25 +640,26 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 .cell-journal-table tbody tr:first-child.cell-day-row th {
   padding-top: 10px;
 }
-/* Journal rows grow with multi-line notes: cells align to the top, the short columns stay on one line. */
+/* Journal rows grow with multi-line notes and long culture names. */
 .cell-journal-table td {
   vertical-align: top;
   line-height: 1.55;
 }
-.cell-journal-table td:not(.cell-log-note) {
+.cell-journal-table td:not(.cell-log-note, .cell-log-culture) {
   white-space: nowrap;
 }
 .cell-journal-table td.cell-log-culture {
-  min-width: 130px;
+  min-width: 125px;
+  max-width: 260px;
 }
 .cell-log-culture .cell-text-button {
   display: block;
   margin-bottom: 3px;
   font-weight: 500;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .cell-log-date time {
-  color: var(--pr-fg-muted);
+  color: var(--pr-fg);
   font-variant-numeric: tabular-nums;
 }
 .cell-stock-table .cell-log-date strong {
@@ -575,21 +669,28 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   color: var(--pr-fg-muted);
 }
 .cell-stock-label {
+  overflow-wrap: anywhere;
   font-weight: 500;
+}
+.cell-stock-table :is(td:first-child, td:nth-child(4)) {
+  overflow-wrap: anywhere;
+}
+.cell-stock-table .cell-log-date {
+  white-space: nowrap;
 }
 .cell-log-note {
   width: 100%;
-  min-width: 200px;
+  min-width: 180px;
 }
 .cell-log-note-text {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .cell-log-facts {
   color: var(--pr-fg-muted);
-  font-size: 11px;
+  font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -604,7 +705,7 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 .cell-log-sop {
   margin-top: 3px;
   color: var(--pr-fg-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .cell-log-sop::before {
   content: '';
@@ -633,6 +734,15 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 }
 .cell-counter-wide {
   grid-column: span 2;
+}
+.cell-workspace-side .cell-counter {
+  min-width: 0;
+}
+.cell-workspace-side .cell-counter-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cell-workspace-side .cell-counter-wide {
+  grid-column: 1 / -1;
 }
 .cell-sci-input {
   display: flex;
@@ -710,6 +820,13 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   gap: 6px;
   margin-top: 4px;
 }
+.cell-quick-picks > button {
+  max-width: 100%;
+  min-height: 26px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .cell-quick-picks > span {
   width: 100%;
   font-size: 12px;
@@ -722,6 +839,10 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 .cell-selection select,
 .cell-selection textarea {
   font-size: 12px;
+}
+.cell-quick :is(input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
 }
 .cell-form-pair {
   display: grid;
@@ -1157,13 +1278,16 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   margin-top: 4px;
 }
 .cell-workspace :is(button, input, textarea, select, summary):focus-visible,
+.cell-lineage-graph :is(button, input):focus-visible,
 .cell-detail-tabs button:focus-visible {
   outline: 2px solid var(--pr-accent);
   outline-offset: 2px;
 }
-@media (max-width: 1100px) {
+@container (max-width: 850px) {
   .cell-workspace-columns {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "graph" "side" "journal";
+    grid-template-rows: auto;
   }
   .cell-workspace-side {
     position: static;
@@ -1174,24 +1298,29 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
   }
+}
+@container (max-width: 615px) {
+  .cell-workspace-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1100px) {
   .cell-detail-page {
     padding: 18px;
   }
 }
 @media (max-width: 650px) {
-  .cell-workspace-side {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .cell-detail-header {
     flex-wrap: wrap;
   }
   .cell-overview-stats {
     gap: 16px;
   }
-  .cell-panel-heading {
-    flex-wrap: wrap;
+  .pr-scrim:has(.cell-graph-focus) {
+    padding-inline: 8px;
+    padding-bottom: 8px;
   }
-  .cell-graph {
-    height: 360px;
+  .cell-ws-graph .cell-graph {
+    height: clamp(260px, 45dvh, 360px);
   }
 }

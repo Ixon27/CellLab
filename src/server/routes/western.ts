@@ -23,6 +23,14 @@ function cleanTitle(v: unknown): string {
   if (typeof v !== 'string' || !v.trim() || v.trim().length > 200) throw new HttpError(400, '제목은 1–200자여야 합니다');
   return v.trim();
 }
+function creationDate(value: unknown): string {
+  const message = '실험일이 올바르지 않습니다';
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '0001-01-01') throw new HttpError(400, message);
+  const timestamp = `${value}T00:00:00.000Z`;
+  const ms = Date.parse(timestamp);
+  if (!Number.isFinite(ms) || new Date(ms).toISOString() !== timestamp) throw new HttpError(400, message);
+  return timestamp;
+}
 function protocolId(v: unknown): string | null {
   if (v === null) return null;
   if (typeof v !== 'string' || !db.prepare('SELECT id FROM protocols WHERE id=?').get(v))
@@ -73,6 +81,7 @@ western.post('/western', async (c) => {
   const timestamp = now(),
     id = nanoid(12),
     title = body.title === undefined ? `Western ${timestamp.slice(0, 10)}` : cleanTitle(body.title);
+  const performedAt = body.performedAt === undefined ? timestamp : creationDate(body.performedAt);
   let data = createWesternData();
   try {
     if (body.loading !== undefined) data.loading = validateWesternLoading(body.loading);
@@ -87,7 +96,7 @@ western.post('/western', async (c) => {
   const protocol = db.prepare("SELECT id FROM protocols WHERE id='western-blot-v1-1'").get() ? 'western-blot-v1-1' : null;
   db.prepare(
     "INSERT INTO western_runs(id,title,performed_at,status,protocol_id,data,created_at,updated_at) VALUES(?,?,?,'planned',?,?,?,?)",
-  ).run(id, title, timestamp, protocol, JSON.stringify(data), timestamp, timestamp);
+  ).run(id, title, performedAt, protocol, JSON.stringify(data), timestamp, timestamp);
   return c.json(view(getRun(id)), 201);
 });
 western.get('/western/:id', (c) => c.json(view(getRun(c.req.param('id')))));

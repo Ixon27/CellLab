@@ -1,8 +1,7 @@
 import dagre from '@dagrejs/dagre';
-import { Controls, Handle, Position, ReactFlow, ReactFlowProvider, useReactFlow } from '@xyflow/react';
+import { Handle, Position, ReactFlowProvider } from '@xyflow/react';
 import type { Edge, Node, NodeProps } from '@xyflow/react';
-import '@xyflow/react/dist/style.css';
-import { FlaskConical, Plus, TestTube, X } from 'lucide-react';
+import { FlaskConical, TestTube, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CellLineDetailDto, CellLineLogDto, LogDto, LotDto } from '../../shared/cell-line';
 import { splitConditionSnapshot } from '../../shared/culture-plan';
@@ -12,7 +11,7 @@ import { formatCount } from '../../shared/cell-count';
 import { inputCls, smallBtnCls } from '../components/Dialog';
 import { LoadError } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
-import { useResolvedTheme } from '../state/theme';
+import { LineageGraphPanel } from './LineageGraphPanel';
 import { CULTURE_STATUS_LABELS, NodeDrawer } from './NodeDrawer';
 import { ReceiveCultureDialog, ReceiveLotDialog, ThawDialog } from './dialogs/CultureDialogs';
 import { changedSteps } from '../../shared/protocol-run';
@@ -21,14 +20,12 @@ import { logLabels, OperationLogDialog, RecordActions, type LineageWorkspace } f
 import { recordDateParts, RecordBadge } from './record-display';
 import './lineage-workspace.css';
 
-type StockNode = Node<{ work: LineageNode; detail: string; plates: number; expanded: boolean; onToggle(): void }, 'lineage'>;
+type StockNode = Node<{ work: LineageNode; status: string; detail: string; plates: number; expanded: boolean; onToggle(): void }, 'lineage'>;
 type PlateNode = Node<{ cultureId: string; no: number; status: PlateStatus }, 'plate'>;
 type FlowNode = StockNode | PlateNode;
 /** An edge carries the record of the operation that drew it, so clicking it opens that record. */
 type FlowEdge = Edge<{ logId: string | null }>;
-const NODE_SIZE = { lineage: { width: 180, height: 82 }, plate: { width: 128, height: 40 } } as const;
-/** Fitting never shrinks nodes below this, so their text stays readable; a wider graph pans instead. */
-const MIN_FIT_ZOOM = 0.8;
+const NODE_SIZE = { lineage: { width: 232, height: 104 }, plate: { width: 144, height: 44 } } as const;
 const emptyGraph: LineageGraph = { nodes: [], edges: [] };
 const emptyLogs: CellLineLogDto[] = [];
 const journalLogTypes = Object.entries({ thaw: '해동', ...logLabels });
@@ -40,7 +37,7 @@ function StockCard({ data, selected }: NodeProps<StockNode>) {
       <div className="cell-node-meta">
         {n.kind === 'lot' ? <TestTube size={12} /> : <FlaskConical size={12} />}
         <span className={`cell-status-dot status-${n.status}`} />
-        {n.kind === 'lot' ? '바이알' : CULTURE_STATUS_LABELS[n.status as keyof typeof CULTURE_STATUS_LABELS]} · P{n.passage ?? '미정'}
+        <span className="cell-node-status" title={data.status}>{data.status}</span>
         {!!n.protocolChangedRecords && (
           <span className="cell-node-sop" title={`프로토콜 단계를 바꿔 수행한 기록 ${n.protocolChangedRecords}건`}>
             SOP 변경 {n.protocolChangedRecords}
@@ -52,6 +49,7 @@ function StockCard({ data, selected }: NodeProps<StockNode>) {
             className="cell-node-toggle nodrag"
             aria-expanded={data.expanded}
             title={data.expanded ? 'plate 접기' : 'plate별로 펼치기'}
+            aria-label={`${n.label} · ${data.expanded ? 'plate 접기' : 'plate별로 펼치기'}`}
             onClick={(e) => {
               e.stopPropagation();
               data.onToggle();
@@ -62,7 +60,7 @@ function StockCard({ data, selected }: NodeProps<StockNode>) {
         )}
       </div>
       <strong title={n.label}>{n.label}</strong>
-      <p>{data.detail}</p>
+      <p title={data.detail}>{data.detail}</p>
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -137,15 +135,6 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
   const { data: logsData, error: logsError, loading: logsLoading, reload: reloadLogs } = useApiResource<CellLineLogDto[]>(`${path}/logs`);
   const graph = graphData ?? emptyGraph;
   const logs = logsData ?? emptyLogs;
-  const { fitView, getViewport, setViewport, getNodesBounds, getNodes } = useReactFlow();
-  /** Fit the graph; when it is too wide to fit at a readable zoom, start from its left end (the stock it grew from). */
-  const fitGraph = useCallback(async () => {
-    await fitView({ padding: 0.18, maxZoom: 1, minZoom: MIN_FIT_ZOOM });
-    const { zoom, y } = getViewport();
-    if (zoom <= MIN_FIT_ZOOM + 1e-3) void setViewport({ x: 24 - getNodesBounds(getNodes()).x * zoom, y, zoom });
-  }, [fitView, getViewport, setViewport, getNodesBounds, getNodes]);
-  const theme = useResolvedTheme();
-  const container = useRef<HTMLDivElement>(null);
   const selected =
     focusNodeId ?? cultures.find((c) => c.status === 'active')?.id ?? cultures[0]?.id ?? lots[0]?.id ?? null;
   const lot = lots.find((l) => l.id === selected);
@@ -153,8 +142,6 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
   const selectedPlate = focusNodeId && culture?.status === 'active' && focusPlateNo !== undefined
     && culture.plates.some((p) => p.no === focusPlateNo && p.status === 'active')
     ? focusPlateNo : undefined;
-  const initialFocus = useRef(focusNodeId);
-  const selectedDetails = useRef<HTMLDivElement>(null);
   const [hideEnded, setHideEnded] = useState(false);
   const [expanded, setExpanded] = useState(() => new Set(selectedPlate !== undefined && selected ? [selected] : []));
   const [filterCulture, setFilterCulture] = useState('');
@@ -176,11 +163,10 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
   const [editingOperation, setEditingOperation] = useState<string | null>(null);
   const [thaw, setThaw] = useState<LotDto | null>(null);
   useEffect(() => {
-    if (initialFocus.current !== null && initialFocus.current === selected) {
-      selectedDetails.current?.scrollIntoView({ block: 'nearest' });
+    if (selected && selectedPlate !== undefined) {
+      setExpanded((old) => old.has(selected) ? old : new Set([...old, selected]));
     }
-    initialFocus.current = null;
-  }, [selected]);
+  }, [selected, selectedPlate]);
   const selectNode = (id: string | null) => onSelectNode(id || null);
   const visible = useMemo(() => graph.nodes.filter((n) => !hideEnded || n.kind === 'lot' || n.status === 'active'), [graph, hideEnded]);
   const multiPlate = useMemo(
@@ -199,10 +185,10 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
     const plateLinks = plateNodes.map((p) => [p.cultureId, p.id] as [string, string]);
     return { plateNodes, flowEdges, plateLinks };
   }, [visible, multiPlate, expanded, graph.edges]);
-  const topology = JSON.stringify([
+  const topology = useMemo(() => JSON.stringify([
     [...visible.map((n) => [n.id, 'lineage']), ...plateNodes.map((p) => [p.id, 'plate'])],
     [...flowEdges.map((f) => [f.source, f.edge.target]), ...plateLinks],
-  ]);
+  ]), [visible, plateNodes, flowEdges, plateLinks]);
   const positions = useMemo(() => {
     const g = new dagre.graphlib.Graph();
     g.setGraph({ rankdir: 'LR', nodesep: 24, ranksep: 80, edgesep: 16 });
@@ -230,18 +216,24 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
       }),
     [],
   );
+  const culturesById = useMemo(() => new Map(cultures.map((culture) => [culture.id, culture])), [cultures]);
+  const lotsById = useMemo(() => new Map(lots.map((lot) => [lot.id, lot])), [lots]);
   const nodes = useMemo<FlowNode[]>(
     () => [
       ...visible.map((work): StockNode => {
-        const lot = lots.find((l) => l.id === work.id);
-        const culture = cultures.find((c) => c.id === work.id);
+        const lot = lotsById.get(work.id);
+        const culture = culturesById.get(work.id);
+        const status = `${work.kind === 'lot' ? '바이알' : CULTURE_STATUS_LABELS[work.status as keyof typeof CULTURE_STATUS_LABELS]} · P${work.passage ?? '미정'}`;
         return {
           id: work.id,
           type: 'lineage',
+          ...NODE_SIZE.lineage,
+          ariaLabel: `${work.label} · ${status}`,
           selected: selected === work.id && (selectedPlate === undefined || !multiPlate.has(work.id) || !expanded.has(work.id)),
           position: positions.get(work.id)!,
           data: {
             work,
+            status,
             detail: lot
               ? `${lot.vialsRemaining}/${lot.vialsInitial} vial · ${lot.location || '위치 미정'}`
               : `${culture?.vessel ?? ''} · ${work.lastConfluency != null ? `${work.lastConfluency}%` : '관찰값 없음'}`,
@@ -255,13 +247,15 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
         (p): PlateNode => ({
           id: p.id,
           type: 'plate',
+          ...NODE_SIZE.plate,
+          ariaLabel: `${culturesById.get(p.cultureId)?.label} · plate ${p.plate.no} · ${PLATE_STATUS_LABELS[p.plate.status]}`,
           selected: selected === p.cultureId && selectedPlate === p.plate.no,
           position: positions.get(p.id)!,
           data: { cultureId: p.cultureId, no: p.plate.no, status: p.plate.status },
         }),
       ),
     ],
-    [visible, plateNodes, lots, cultures, selected, selectedPlate, positions, multiPlate, expanded, toggle],
+    [visible, plateNodes, lotsById, culturesById, selected, selectedPlate, positions, multiPlate, expanded, toggle],
   );
   const edges = useMemo<FlowEdge[]>(
     () => [
@@ -275,30 +269,20 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             target: e.target,
             type: 'smoothstep',
             label: e.protocolChanges ? `${name} · 변경 ${e.protocolChanges}` : name,
+            ariaLabel: e.logId ? `${name} 기록 열기` : name,
+            focusable: Boolean(e.logId),
+            ariaRole: e.logId ? 'button' : undefined,
             className: [e.logId ? 'is-editable' : '', e.protocolChanges ? 'has-protocol-change' : ''].join(' '),
             data: { logId: e.logId },
             interactionWidth: 18,
           };
         }),
-      ...plateLinks.map(([source, target]) => ({ id: `plate:${target}`, source, target, type: 'smoothstep', className: 'is-plate-link', data: { logId: null } })),
+      ...plateLinks.map(([source, target]) => ({
+        id: `plate:${target}`, source, target, type: 'smoothstep', className: 'is-plate-link', focusable: false, data: { logId: null },
+      })),
     ],
     [flowEdges, plateLinks, positions],
   );
-  useEffect(() => {
-    if (!container.current) return;
-    let timer: number | undefined;
-    const fit = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => void fitGraph(), 60);
-    };
-    const observer = new ResizeObserver(fit);
-    observer.observe(container.current);
-    fit();
-    return () => {
-      observer.disconnect();
-      window.clearTimeout(timer);
-    };
-  }, [topology, fitGraph]);
   const changed = () => {
     reloadGraph();
     reloadLogs();
@@ -317,12 +301,46 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
   );
   const operationLog = logs.find((l) => l.id === editingOperation);
   const operationCulture = cultures.find((c) => c.id === operationLog?.cultureId);
+  let previousDay: string | undefined;
   return (
     <div className="cell-workspace">
       {graphError && <LoadError message={`계보: ${graphError}`} onRetry={reloadGraph} />}
       {logsError && <LoadError message={`기록: ${logsError}`} onRetry={reloadLogs} />}
       {((graphLoading && !graphData) || (logsLoading && !logsData)) && <p role="status" className="cell-empty">계보·기록을 불러오는 중…</p>}
       <div className="cell-workspace-columns">
+        <LineageGraphPanel
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          emptyMessage={graphData && !nodes.length
+            ? graph.nodes.length ? '표시할 배양이 없습니다. 종료된 배양 숨기기를 해제하세요.' : 'stock 또는 배양을 입고하여 계보를 시작하세요.'
+            : undefined}
+          hideEnded={hideEnded}
+          onHideEndedChange={setHideEnded}
+          displayActions={multiPlate.size > 0 && (
+            <>
+              <button type="button" className={smallBtnCls} onClick={() => setExpanded(new Set(multiPlate.keys()))}>
+                plate 모두 펼치기
+              </button>
+              <button type="button" className={smallBtnCls} disabled={!expanded.size} onClick={() => setExpanded(new Set())}>
+                모두 접기
+              </button>
+            </>
+          )}
+          onReceive={setDialog}
+          onActivateNode={(node) => {
+            if (node.type !== 'plate') {
+              selectNode(node.id);
+              return node.id;
+            }
+            const plate = node.data.status === 'active' ? node.data.no : undefined;
+            onSelectNode(node.data.cultureId, plate);
+            return plate === undefined ? node.data.cultureId : node.id;
+          }}
+          onActivateEdge={(edge) => {
+            if (edge.data?.logId) setEditingOperation(edge.data.logId);
+          }}
+        />
         <div className="cell-workspace-side">
           <QuickRecord
             line={line}
@@ -336,18 +354,16 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             onReceive={() => setDialog('culture')}
           />
           {lot || culture ? (
-            <div ref={selectedDetails}>
-              <NodeDrawer
-                key={selected}
-                ws={ws}
-                lot={lot}
-                culture={culture}
-                selectedPlate={selectedPlate}
-                onSelect={selectNode}
-                onClose={() => selectNode(null)}
-                onChanged={changed}
-              />
-            </div>
+            <NodeDrawer
+              key={selected}
+              ws={ws}
+              lot={lot}
+              culture={culture}
+              selectedPlate={selectedPlate}
+              onSelect={selectNode}
+              onClose={() => selectNode(null)}
+              onChanged={changed}
+            />
           ) : (
             <section className="workbench-panel cell-selection">
               <h3>선택한 배양</h3>
@@ -355,192 +371,142 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             </section>
           )}
         </div>
-        <div className="cell-workspace-main">
-          <section className="workbench-panel cell-ws-graph">
+        <section className="workbench-panel cell-ws-journal">
+          <div
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || !filtersOpen || e.defaultPrevented) return;
+              e.preventDefault();
+              e.stopPropagation();
+              closeFilters();
+            }}
+          >
             <div className="cell-panel-heading">
-              <h3>배양 계보</h3>
-              <label>
-                <input type="checkbox" checked={hideEnded} onChange={(e) => setHideEnded(e.target.checked)} /> 종료된 배양 숨기기
-              </label>
-              <button className={smallBtnCls} onClick={() => void fitGraph()}>
-                전체 보기
-              </button>
-              {multiPlate.size > 0 && (
-                <>
-                  <button className={smallBtnCls} onClick={() => setExpanded(new Set(multiPlate.keys()))}>
-                    plate 모두 펼치기
-                  </button>
-                  <button className={smallBtnCls} disabled={!expanded.size} onClick={() => setExpanded(new Set())}>
-                    모두 접기
-                  </button>
-                </>
-              )}
-              <button className={smallBtnCls} onClick={() => setDialog('lot')}>
-                <Plus size={13} aria-hidden /> stock 입고
-              </button>
-              <button className={smallBtnCls} onClick={() => setDialog('culture')}>
-                <Plus size={13} aria-hidden /> 배양 상태로 입고
-              </button>
-            </div>
-            <div ref={container} className="cell-graph">
-              {graphData && !graph.nodes.length && <div className="cell-graph-empty">stock 또는 배양을 입고하여 계보를 시작하세요.</div>}
-              <ReactFlow<FlowNode, FlowEdge>
-                colorMode={theme}
-                nodes={nodes}
-                edges={edges}
-                nodeTypes={nodeTypes}
-                nodesDraggable={false}
-                nodesConnectable={false}
-                onNodeClick={(_, n) => {
-                  if (n.type !== 'plate') return selectNode(n.id);
-                  onSelectNode(n.data.cultureId, n.data.status === 'active' ? n.data.no : undefined);
-                }}
-                onEdgeClick={(_, e) => {
-                  if (e.data?.logId) setEditingOperation(e.data.logId);
-                }}
-                minZoom={0.1}
-                proOptions={{ hideAttribution: true }}
+              <h3>날짜별 기록</h3>
+              <span>최신순 · {daily.length}건</span>
+              <button
+                ref={filterToggle}
+                type="button"
+                className={`${smallBtnCls} cell-log-filter-toggle`}
+                aria-expanded={filtersOpen}
+                aria-controls={filtersId}
+                data-active={filteredCulture || filterTypeLabel ? '' : undefined}
+                onClick={() => (filtersOpen ? closeFilters() : setFiltersOpen(true))}
               >
-                <Controls showInteractive={false} />
-              </ReactFlow>
+                필터
+              </button>
             </div>
-          </section>
-          <section className="workbench-panel cell-ws-journal">
-            <div
-              onKeyDown={(e) => {
-                if (e.key !== 'Escape' || !filtersOpen || e.defaultPrevented) return;
-                e.preventDefault();
-                e.stopPropagation();
-                closeFilters();
-              }}
-            >
-              <div className="cell-panel-heading">
-                <h3>날짜별 기록</h3>
-                <span>최신순 · {daily.length}건</span>
-                <button
-                  ref={filterToggle}
-                  type="button"
-                  className={`${smallBtnCls} cell-log-filter-toggle`}
-                  aria-expanded={filtersOpen}
-                  aria-controls={filtersId}
-                  data-active={filteredCulture || filterTypeLabel ? '' : undefined}
-                  onClick={() => (filtersOpen ? closeFilters() : setFiltersOpen(true))}
-                >
-                  필터
-                </button>
+            <div className="cell-log-filters" id={filtersId} hidden={!filtersOpen}>
+              <select aria-label="배양 필터" className={inputCls} value={filterCulture} onChange={(e) => setFilterCulture(e.target.value)}>
+                <option value="">모든 배양</option>
+                {cultures.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              <select aria-label="기록 종류 필터" className={inputCls} value={filterType} onChange={(e) => setFilterType(e.target.value)}>
+                <option value="">모든 기록</option>
+                {journalLogTypes.map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {(filteredCulture || filterTypeLabel) && (
+              <div className="cell-log-filter-chips">
+                {filteredCulture && (
+                  <button
+                    ref={cultureChip}
+                    type="button"
+                    className="cell-chip cell-log-filter-chip"
+                    aria-label={`${filteredCulture.label} 해제`}
+                    onClick={() => {
+                      (typeChip.current ?? filterToggle.current)?.focus();
+                      setFilterCulture('');
+                    }}
+                  >
+                    <span>{filteredCulture.label}</span>
+                    <X size={12} aria-hidden />
+                  </button>
+                )}
+                {filterTypeLabel && (
+                  <button
+                    ref={typeChip}
+                    type="button"
+                    className="cell-chip cell-log-filter-chip"
+                    aria-label={`${filterTypeLabel} 기록 해제`}
+                    onClick={() => {
+                      (cultureChip.current ?? filterToggle.current)?.focus();
+                      setFilterType('');
+                    }}
+                  >
+                    <span>{filterTypeLabel} 기록</span>
+                    <X size={12} aria-hidden />
+                  </button>
+                )}
               </div>
-              <div className="cell-log-filters" id={filtersId} hidden={!filtersOpen}>
-                <select aria-label="배양 필터" className={inputCls} value={filterCulture} onChange={(e) => setFilterCulture(e.target.value)}>
-                  <option value="">모든 배양</option>
-                  {cultures.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-                <select aria-label="기록 종류 필터" className={inputCls} value={filterType} onChange={(e) => setFilterType(e.target.value)}>
-                  <option value="">모든 기록</option>
-                  {journalLogTypes.map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {(filteredCulture || filterTypeLabel) && (
-                <div className="cell-log-filter-chips">
-                  {filteredCulture && (
-                    <button
-                      ref={cultureChip}
-                      type="button"
-                      className="cell-chip cell-log-filter-chip"
-                      aria-label={`${filteredCulture.label} 해제`}
-                      onClick={() => {
-                        (typeChip.current ?? filterToggle.current)?.focus();
-                        setFilterCulture('');
-                      }}
-                    >
-                      <span>{filteredCulture.label}</span>
-                      <X size={12} aria-hidden />
-                    </button>
-                  )}
-                  {filterTypeLabel && (
-                    <button
-                      ref={typeChip}
-                      type="button"
-                      className="cell-chip cell-log-filter-chip"
-                      aria-label={`${filterTypeLabel} 기록 해제`}
-                      onClick={() => {
-                        (cultureChip.current ?? filterToggle.current)?.focus();
-                        setFilterType('');
-                      }}
-                    >
-                      <span>{filterTypeLabel} 기록</span>
-                      <X size={12} aria-hidden />
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-            <div className="cell-table-scroll">
-              <table className="cell-workspace-table cell-journal-table">
-                <thead>
-                  <tr>
-                    <th>시각</th>
-                    <th>배양 · P</th>
-                    <th className="is-num">Confluency</th>
-                    <th>기록</th>
-                    <th>수행자 / 메모</th>
-                    <th className="is-actions">작업</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {daily.map((l, i) => {
-                    const { date, time } = recordDateParts(l.at);
-                    const newDay = i === 0 || recordDateParts(daily[i - 1].at).date !== date;
-                    return (
-                      <Fragment key={l.id}>
-                        {newDay && (
-                          <tr className="cell-day-row">
-                            <th colSpan={6} scope="colgroup">
-                              <time dateTime={l.at.slice(0, 10)}>{date}</time>
-                            </th>
-                          </tr>
-                        )}
-                        <tr className={selected === l.cultureId ? 'is-selected' : ''} onClick={() => selectNode(l.cultureId)}>
-                          <td className="cell-log-date" title={new Date(l.at).toLocaleString('ko-KR')}>
-                            <time dateTime={l.at}>{time}</time>
-                          </td>
-                          <td className="cell-log-culture">
-                            <button className="cell-text-button" onClick={() => selectNode(l.cultureId)}>
-                              {l.cultureLabel}
-                            </button>
-                            {!l.cultureLabel.includes(`P${l.culturePassage}`) && <span className="cell-chip">P{l.culturePassage}</span>}
-                          </td>
-                          <td className="is-num">{l.confluencyPct == null ? <span className="is-empty">—</span> : <strong>{l.confluencyPct}%</strong>}</td>
-                          <td>
-                            <RecordBadge log={l} />
-                          </td>
-                          <td className="cell-log-note">
-                            <JournalNote log={l} />
-                          </td>
-                          <td className="is-actions">
-                            <RecordActions log={l} ws={ws} onChanged={changed} />
-                          </td>
-                        </tr>
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {logsData && !daily.length && (
-              <p className="cell-empty">
-                {logs.length ? '필터에 맞는 기록이 없습니다.' : '아직 기록이 없습니다. ‘오늘의 기록’에서 첫 기록을 남기세요.'}
-              </p>
             )}
-          </section>
-        </div>
+          </div>
+          <div className="cell-table-scroll" role="region" aria-label="날짜별 기록 표" tabIndex={0}>
+            <table className="cell-workspace-table cell-journal-table">
+              <thead>
+                <tr>
+                  <th>시각</th>
+                  <th>배양 · P</th>
+                  <th className="is-num">Confluency</th>
+                  <th>기록</th>
+                  <th>수행자 / 메모</th>
+                  <th className="is-actions">작업</th>
+                </tr>
+              </thead>
+              <tbody>
+                {daily.map((l) => {
+                  const { date, time } = recordDateParts(l.at);
+                  const newDay = previousDay !== date;
+                  previousDay = date;
+                  return (
+                    <Fragment key={l.id}>
+                      {newDay && (
+                        <tr className="cell-day-row">
+                          <th colSpan={6} scope="colgroup">
+                            <time dateTime={l.at.slice(0, 10)}>{date}</time>
+                          </th>
+                        </tr>
+                      )}
+                      <tr className={selected === l.cultureId ? 'is-selected' : ''} onClick={() => selectNode(l.cultureId)}>
+                        <td className="cell-log-date" title={new Date(l.at).toLocaleString('ko-KR')}>
+                          <time dateTime={l.at}>{time}</time>
+                        </td>
+                        <td className="cell-log-culture">
+                          <button className="cell-text-button" onClick={() => selectNode(l.cultureId)}>
+                            {l.cultureLabel}
+                          </button>
+                          {!l.cultureLabel.includes(`P${l.culturePassage}`) && <span className="cell-chip">P{l.culturePassage}</span>}
+                        </td>
+                        <td className="is-num">{l.confluencyPct == null ? <span className="is-empty">—</span> : <strong>{l.confluencyPct}%</strong>}</td>
+                        <td>
+                          <RecordBadge log={l} />
+                        </td>
+                        <td className="cell-log-note">
+                          <JournalNote log={l} />
+                        </td>
+                        <td className="is-actions">
+                          <RecordActions log={l} ws={ws} onChanged={changed} />
+                        </td>
+                      </tr>
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {logsData && !daily.length && (
+            <p className="cell-empty">
+              {logs.length ? '필터에 맞는 기록이 없습니다.' : '아직 기록이 없습니다. ‘오늘의 기록’에서 첫 기록을 남기세요.'}
+            </p>
+          )}
+        </section>
       </div>
       <section className="workbench-panel">
         <div className="cell-panel-heading">
@@ -549,7 +515,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             남은 {lots.reduce((sum, l) => sum + l.vialsRemaining, 0)} vial · stock {lots.length}개
           </span>
         </div>
-        <div className="cell-table-scroll">
+        <div className="cell-table-scroll" role="region" aria-label="동결 · stock 재고 표" tabIndex={0}>
           <table className="cell-workspace-table cell-stock-table">
             <thead>
               <tr>

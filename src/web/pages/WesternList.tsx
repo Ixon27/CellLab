@@ -4,6 +4,7 @@ import { Plus, Rows3, Trash2 } from 'lucide-react';
 import type { WesternRunMeta, WesternRunView } from '../../shared/western';
 import { api } from '../api';
 import { btnCls, solidDangerBtnCls, Dialog, primaryBtnCls, smallIconBtnCls } from '../components/Dialog';
+import { ExperimentCreateDialog } from '../components/ExperimentCreateDialog';
 import { useToast } from '../components/Toast';
 import { LoadError, PageHeader } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
@@ -16,6 +17,7 @@ const STATUS: Record<WesternRunMeta['status'], { label: string; cls: string }> =
 
 export function WesternList() {
   const { data, error, loading, reload } = useApiResource<WesternRunMeta[]>('/api/western');
+  const [creating, setCreating] = useState(false);
   const [remove, setRemove] = useState<WesternRunMeta | null>(null);
   const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set());
   const runs = useMemo(() => (deletedIds.size ? data?.filter((run) => !deletedIds.has(run.id)) : data), [data, deletedIds]);
@@ -23,18 +25,9 @@ export function WesternList() {
   const busyRef = useRef(false);
   const [, navigate] = useLocation(),
     toast = useToast();
-  async function create() {
-    if (loading || busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    try {
-      const result = await api<WesternRunView>('/api/western', { method: 'POST', json: {} });
-      navigate(`/western/${result.run.id}`);
-    } catch (e) {
-      toast(e instanceof Error ? e.message : '생성에 실패했습니다', { tone: 'error' });
-      busyRef.current = false;
-      setBusy(false);
-    }
+  async function create(metadata: { title: string; performedAt: string }) {
+    const result = await api<WesternRunView>('/api/western', { method: 'POST', json: metadata });
+    navigate(`/western/${result.run.id}`);
   }
 
   async function deleteRun(id: string) {
@@ -55,7 +48,7 @@ export function WesternList() {
 
   const mutationDisabled = loading || busy;
   const newButton = (
-    <button className={primaryBtnCls} disabled={mutationDisabled} onClick={create}>
+    <button className={primaryBtnCls} disabled={mutationDisabled} onClick={() => setCreating(true)}>
       <Plus size={14} />새 실험
     </button>
   );
@@ -100,6 +93,14 @@ export function WesternList() {
             </div>
           ))}
         </div>
+      )}
+      {creating && (
+        <ExperimentCreateDialog
+          title="Western 실험 만들기"
+          titlePrefix="Western"
+          onClose={() => setCreating(false)}
+          onCreate={create}
+        />
       )}
       {remove && (
         <Dialog

@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { ArrowUpRight, Plus, TestTube } from 'lucide-react';
 import { STANDARD_PRESETS } from '../../shared/bradford';
 import { api } from '../api';
-import { Dialog, btnCls, inputCls, primaryBtnCls } from '../components/Dialog';
-import { useToast } from '../components/Toast';
+import { Field, inputCls, primaryBtnCls } from '../components/Dialog';
+import { ExperimentCreateDialog } from '../components/ExperimentCreateDialog';
 import { LoadError, PageHeader } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
 
@@ -17,34 +17,15 @@ interface Item {
 }
 export function BradfordList() {
   const { data: items, error, loading, reload } = useApiResource<Item[]>('/api/bradford');
-  const [open, setOpen] = useState(false),
-    [title, setTitle] = useState(''),
-    [date, setDate] = useState(new Date().toISOString().slice(0, 10)),
-    [preset, setPreset] = useState('standard'),
-    [busy, setBusy] = useState(false);
-  const busyRef = useRef(false);
+  const [open, setOpen] = useState(false);
+  const [preset, setPreset] = useState('standard');
   const [, navigate] = useLocation();
-  const toast = useToast();
-  async function create() {
-    if (loading || busyRef.current || !title.trim()) return;
-    busyRef.current = true;
-    setBusy(true);
-    try {
-      const res = await api<{ assay: { id: string } }>('/api/bradford', { method: 'POST', json: { title, performedAt: date, preset } });
-      navigate(`/bradford/${res.assay.id}`);
-    } catch (e) {
-      toast(e instanceof Error ? e.message : '생성에 실패했습니다', { tone: 'error' });
-      busyRef.current = false;
-      setBusy(false);
-    }
+  async function create(metadata: { title: string; performedAt: string }) {
+    const res = await api<{ assay: { id: string } }>('/api/bradford', { method: 'POST', json: { ...metadata, preset } });
+    navigate(`/bradford/${res.assay.id}`);
   }
-  const start = () => {
-    if (loading || busyRef.current || open) return;
-    setTitle(`정량 ${date}`);
-    setOpen(true);
-  };
   const newButton = (
-    <button className={primaryBtnCls} disabled={loading || busy} onClick={start}>
+    <button className={primaryBtnCls} disabled={loading} onClick={() => setOpen(true)}>
       <Plus size={14} />새 정량 실험
     </button>
   );
@@ -90,42 +71,17 @@ export function BradfordList() {
         </div>
       )}
       {open && (
-        <Dialog
-          title="정량 실험 만들기"
-          onClose={() => setOpen(false)}
-          dismissible={!busy}
-          footer={(close) => (
-            <>
-              <button className={btnCls} disabled={busy} onClick={close}>
-                취소
-              </button>
-              <button disabled={loading || busy || !title.trim()} className={primaryBtnCls} onClick={create}>
-                만들기
-              </button>
-            </>
-          )}
-        >
-          <div className="space-y-3">
-            <label className="block">
-              <span className="mb-1 block text-[12px] font-medium text-fg-muted">제목</span>
-              <input autoFocus className={inputCls} disabled={busy} value={title} onChange={(e) => setTitle(e.target.value)} />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-[12px] font-medium text-fg-muted">실험일</span>
-              <input className={`${inputCls} w-40`} type="date" disabled={busy} value={date} onChange={(e) => setDate(e.target.value)} />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-[12px] font-medium text-fg-muted">표준 농도</span>
-              <select className={inputCls} disabled={busy} value={preset} onChange={(e) => setPreset(e.target.value)}>
-                {STANDARD_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </Dialog>
+        <ExperimentCreateDialog title="정량 실험 만들기" titlePrefix="정량" onClose={() => setOpen(false)} onCreate={create}>
+          <Field label="표준 농도">
+            <select className={inputCls} value={preset} onChange={(e) => setPreset(e.target.value)}>
+              {STANDARD_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </ExperimentCreateDialog>
       )}
     </div>
   );

@@ -100,6 +100,35 @@ describe('Western 계산', () => {
   });
 });
 describe('Western API', () => {
+  it('POST에서 선택한 제목과 실험일을 저장한다', async () => {
+    const response = await app.request('/api/western', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '  날짜를 지정한 Western  ', performedAt: '2024-02-29' }),
+    });
+    expect(response.status).toBe(201);
+    const { run } = (await response.json()) as WesternRunView;
+    const persisted = await app.request(`/api/western/${run.id}`);
+    expect(persisted.status).toBe(200);
+    expect(((await persisted.json()) as WesternRunView).run).toMatchObject({
+      title: '날짜를 지정한 Western',
+      performed_at: '2024-02-29T00:00:00.000Z',
+    });
+  });
+  it.each(['', null, '2023-02-29', '2024-04-31', '2024-2-29', '2024-02-29T00:00:00Z'])(
+    'POST에서 잘못된 실험일을 거부한다: %j',
+    async (performedAt) => {
+      const title = '잘못된 실험일의 Western';
+      const response = await app.request('/api/western', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, performedAt }),
+      });
+      expect(response.status).toBe(400);
+      const runs = (await (await app.request('/api/western')).json()) as WesternRunView['run'][];
+      expect(runs.some((run) => run.title === title)).toBe(false);
+    },
+  );
   it('Bradford 시료 농도와 희석배수 기록 가져오기', async () => {
     const timestamp = now();
     const d: BradfordData = {
@@ -158,6 +187,8 @@ describe('Western API', () => {
     });
     expect(customResponse.status).toBe(201);
     const custom = (await customResponse.json()) as WesternRunView;
+    expect(custom.run.performed_at).toBe(custom.run.created_at);
+    expect(custom.run.title).toBe(`Western ${custom.run.created_at.slice(0, 10)}`);
     expect(custom.data.loading).toEqual(override);
     expect(custom.data.samples[0].concUgPerUl).toBeCloseTo(2.5);
     expect(loadingPlan(custom.data.samples[0].concUgPerUl, custom.data.loading)).toMatchObject({
