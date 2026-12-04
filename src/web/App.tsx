@@ -187,7 +187,7 @@ function Sidebar({ open }: { open: boolean }) {
       <nav aria-label="주 메뉴" className="cell-sidebar-nav">
         {MAIN_NAV.map(navLink)}
       </nav>
-      {open && <div className="min-h-0 flex-1 overflow-y-auto border-t border-line px-2.5 py-3">
+      {open && <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain border-t border-line px-2.5 py-3">
         <div className="mb-1.5 flex items-center justify-between px-2.5">
           <p className="workbench-eyebrow">세포주</p>
           <Link

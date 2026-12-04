@@ -120,7 +120,7 @@ export function Dialog({
   const footerNode = typeof footer === 'function' ? footer(requestClose) : footer;
   return createPortal(
     <div
-      className="pr-scrim fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto bg-scrim p-6 pt-[10vh]"
+      className="pr-scrim fixed inset-0 z-[90] flex items-start justify-center overflow-y-auto overscroll-y-contain bg-scrim p-6 pt-[10vh]"
       data-closing={closing || undefined}
       onMouseDown={requestClose}
     >
