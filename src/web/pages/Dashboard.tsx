@@ -2,6 +2,7 @@ import { Link } from 'wouter';
 import { ArrowUpRight, FlaskConical, Plus, RotateCw } from 'lucide-react';
 import type { LogDto } from '../../shared/cell-line';
 import type { DashboardRecentExperiment } from '../../shared/dashboard';
+import { cellDetailHref } from '../cells/detail-location';
 import { useApiResource } from '../state/useApiResource';
 import { btnCls, primaryBtnCls } from '../components/Dialog';
 import { LoadError, PageHeader } from '../components/Workbench';
@@ -54,9 +55,9 @@ export function Dashboard() {
       {!data && loading && <p className="text-sm text-fg-muted">불러오는 중…</p>}
       {data && (
         <>
-          <section className="workbench-panel overflow-hidden">
-            <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <h2 className="flex items-center gap-2 text-[13px] font-semibold">
+          <section aria-labelledby="dashboard-active-cultures" className="workbench-panel @container overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line px-4 py-3">
+              <h2 id="dashboard-active-cultures" className="flex items-center gap-2 text-[13px] font-semibold">
                 <FlaskConical size={15} strokeWidth={1.5} />
                 활성 배양 <span className="ml-1 text-[12px] font-normal tabular-nums text-fg-dim">{data.activeCultures.length}</span>
               </h2>
@@ -66,60 +67,67 @@ export function Dashboard() {
               </Link>
             </div>
             {data.activeCultures.length === 0 ? (
-              <div className="py-8 text-center text-sm text-fg-muted">
+              <div className="space-y-1 px-4 py-8 text-center text-sm text-fg-muted">
+                <p className="font-medium text-fg">활성 배양이 없습니다.</p>
                 세포주를 등록하고 stock을 입고하세요{' '}
                 <Link href="/cells?action=register" className="ml-2 text-accent">
                   세포주 등록
                 </Link>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="text-xs text-fg-muted">
-                    <tr>
-                      {['세포주', '라벨', 'P', '용기', '배양 일수', '마지막 confluency', '배지 교체 경과', '알림'].map((s) => (
-                        <th key={s} className="whitespace-nowrap px-2 py-2">
-                          {s}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.activeCultures.map((c) => {
-                      const href = `/cells/${c.lineId}?tab=lineage&node=${encodeURIComponent(c.id)}`;
-                      return (
-                        <tr key={c.id} className="relative border-t border-line hover:bg-sunken">
-                          <td className="px-3 py-2.5">{c.lineName}</td>
-                          <td className="px-3 py-2.5">
-                            <Link href={href} className="font-medium text-fg after:absolute after:inset-0 hover:underline">
-                              {c.label}
-                            </Link>
-                          </td>
-                          <td className="px-3 py-2.5">{c.passage}</td>
-                          <td className="px-3 py-2.5">{c.vessel}</td>
-                          <td className="px-3 py-2.5">{c.daysInCulture}일</td>
-                          <td className="px-3 py-2.5">{c.lastConfluency ? <><span>{c.lastConfluency.pct}%</span><span className="block text-xs text-fg-muted">{new Date(c.lastConfluency.at).toLocaleString('ko-KR')} · 관찰 당시</span></> : '미정'}</td>
-                          <td className="px-3 py-2.5">{c.daysSinceFeed}일</td>
-                          <td className="px-3 py-2.5">
-                            <div className="flex gap-1">
-                              {c.feedOverdue && (
-                                <span className="whitespace-nowrap rounded bg-warning-soft px-2 py-1 text-xs text-warning">
-                                  배지 교체 지연
-                                </span>
-                              )}
-                              {c.overPassage && (
-                                <span className="whitespace-nowrap rounded bg-danger-soft px-2 py-1 text-xs text-danger">
-                                  최대 passage 초과
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              <ul role="list" className="divide-y divide-line">
+                {data.activeCultures.map((culture) => {
+                  const { lastConfluency } = culture;
+                  return (
+                    <li key={culture.id} data-dashboard-culture={culture.id}
+                      className="relative grid gap-x-6 gap-y-3 px-4 py-3 hover:bg-sunken @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                      <div className="min-w-0 wrap-anywhere">
+                        <Link href={cellDetailHref(culture.lineId, '', 'lineage', { node: culture.id })}
+                          className="inline-block rounded-sm text-sm font-semibold text-fg after:absolute after:inset-0 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                          {culture.label}
+                        </Link>
+                        <p data-culture-identity className="mt-0.5 text-xs text-fg-muted">
+                          {culture.lineName}{' · '}<span className="whitespace-nowrap tabular-nums">P{culture.passage}</span>{' · '}{culture.vessel}
+                        </p>
+                      </div>
+                      <div className="min-w-0 space-y-2">
+                        <dl className="flex flex-wrap gap-x-6 gap-y-2 text-xs">
+                          <div>
+                            <dt className="text-fg-muted">배양 일수</dt>
+                            <dd className="mt-0.5 whitespace-nowrap font-medium tabular-nums">{culture.daysInCulture}일</dd>
+                          </div>
+                          <div>
+                            <dt className="text-fg-muted">배지 교체 경과</dt>
+                            <dd className="mt-0.5 whitespace-nowrap font-medium tabular-nums">{culture.daysSinceFeed}일</dd>
+                          </div>
+                          <div>
+                            <dt className="text-fg-muted">최근 덮임률</dt>
+                            <dd className="mt-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              {lastConfluency ? (
+                                <>
+                                  <span className="whitespace-nowrap font-medium tabular-nums">{lastConfluency.pct}%</span>
+                                  <time dateTime={lastConfluency.at} className="whitespace-nowrap text-fg-muted tabular-nums">
+                                    {new Date(lastConfluency.at).toLocaleDateString('ko-KR')}
+                                  </time>
+                                </>
+                              ) : <span className="text-fg-muted">관찰 기록 없음</span>}
+                            </dd>
+                          </div>
+                        </dl>
+                        <div className="flex flex-wrap items-center gap-1 text-xs">
+                          {culture.feedOverdue && (
+                            <span className="min-w-0 rounded bg-warning-soft px-2 py-1 text-warning wrap-anywhere">배지 교체 지연</span>
+                          )}
+                          {culture.overPassage && (
+                            <span className="min-w-0 rounded bg-danger-soft px-2 py-1 text-danger wrap-anywhere">최대 passage 초과</span>
+                          )}
+                          {!culture.feedOverdue && !culture.overPassage && <span className="text-fg-muted">알림 없음</span>}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </section>
           <div className="grid gap-4 xl:grid-cols-3">

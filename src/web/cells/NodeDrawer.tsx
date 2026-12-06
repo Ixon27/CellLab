@@ -93,6 +93,14 @@ export function NodeDrawer({
   const [nextTarget, setNextTarget] = useState('');
   const [recordOpen, setRecordOpen] = useState<boolean | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const cultureId = culture?.id;
+  const historyLogs = useMemo(
+    () => historyOpen && cultureId && logsState === 'ready' ? ws.logs.filter((log) => log.cultureId === cultureId) : null,
+    [historyOpen, cultureId, logsState, ws.logs],
+  );
+  // An ending record can carry the same memo as the culture summary.
+  const endNote = culture?.endNote;
+  const endNoteInHistory = endNote && historyLogs?.some((log) => log.at === culture?.endedAt && log.note === endNote);
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const targetToggle = useRef<HTMLButtonElement>(null);
@@ -272,10 +280,10 @@ export function NodeDrawer({
         </div>
         {lot && <div><dt>재고</dt><dd>{lot.vialsRemaining} / {lot.vialsInitial} 바이알</dd></div>}
         {lot?.location && <div><dt>보관 위치</dt><dd>{lot.location}</dd></div>}
-        {culture?.endNote && (
+        {endNote && !endNoteInHistory && (
           <div>
             <dt>종료 메모</dt>
-            <dd>{culture.endNote}</dd>
+            <dd>{endNote}</dd>
           </div>
         )}
       </dl>
@@ -286,7 +294,7 @@ export function NodeDrawer({
       )}
       {culture && (
         <div id={`${id}-history`} hidden={!historyOpen} className="mt-3 border-t border-line pt-3">
-          {historyOpen && <CultureHistory cultureId={culture.id} ws={ws} logsState={logsState} onChanged={onChanged} />}
+          {historyOpen && <CultureHistory logs={historyLogs} ws={ws} logsState={logsState} onChanged={onChanged} />}
         </div>
       )}
       {lot?.vialsRemaining === 0 && (
@@ -446,13 +454,12 @@ export function NodeDrawer({
   );
 }
 
-function CultureHistory({ cultureId, ws, logsState, onChanged }: {
-  cultureId: string;
+function CultureHistory({ logs, ws, logsState, onChanged }: {
+  logs: LogDto[] | null;
   ws: LineageWorkspace;
   logsState: LogsState;
   onChanged(): void;
 }) {
-  const logs = logsState === 'ready' ? ws.logs.filter((log) => log.cultureId === cultureId) : null;
   return (
     <section aria-label="배양 기록">
       <div className="cell-sel-heading">
@@ -463,14 +470,14 @@ function CultureHistory({ cultureId, ws, logsState, onChanged }: {
       {logsState === 'error' && <p role="alert" className="cell-sel-empty">기록을 불러오지 못했습니다.</p>}
       {!!logs?.length && (
         <>
-          <ConfluencyTrend logs={logs} />
-          <ol className="cell-rec-list is-timeline">
+          <ol className="cell-rec-list is-timeline" role="list" aria-label="기록 타임라인">
             {logs.map((log) => (
               <li key={log.id}>
                 <RecordCard log={log} ws={ws} onChanged={onChanged} />
               </li>
             ))}
           </ol>
+          <ConfluencyTrend logs={logs} />
         </>
       )}
       {logs?.length === 0 && <p className="cell-sel-empty">아직 기록이 없습니다.</p>}
@@ -519,6 +526,7 @@ function trendOptions(points: { at: Date; value: number }[]): Plot.PlotOptions {
     };
   }
   return {
+    ariaLabel: '관찰일별 세포 피복률',
     height: 132,
     marginTop: 12,
     marginRight: 18,
@@ -538,43 +546,34 @@ function trendOptions(points: { at: Date; value: number }[]): Plot.PlotOptions {
   };
 }
 
-/** Confluency over time; with fewer than two observations a line has nothing to show, so the single value is a stat. */
+/** One observation reads as text; a chart needs at least two. */
 function ConfluencyTrend({ logs }: { logs: LogDto[] }) {
-  const points = useMemo(
-    () =>
-      logs
-        .filter((l) => l.confluencyPct !== null)
-        .map((l) => ({ at: new Date(l.at), value: l.confluencyPct as number }))
-        .sort((a, b) => +a.at - +b.at),
-    [logs],
-  );
+  const points = useMemo(() => {
+    const observations: { at: Date; value: number }[] = [];
+    for (const log of logs) {
+      if (log.confluencyPct !== null) observations.push({ at: new Date(log.at), value: log.confluencyPct });
+    }
+    return observations.sort((a, b) => +a.at - +b.at);
+  }, [logs]);
   const options = useMemo(() => (points.length > 1 ? trendOptions(points) : null), [points]);
   const latest = points.at(-1);
+  if (!latest) return null;
+  if (!options) {
+    const at = latest.at.toISOString();
+    return (
+      <p className="cell-history-coverage cell-history-observation" data-history-coverage="single">
+        세포 피복률 <strong>{latest.value}%</strong> · <time dateTime={at}>{formatRecordDate(at)}</time> 관찰
+      </p>
+    );
+  }
   return (
-    <section className="cell-sel-section">
+    <section className="cell-history-coverage" data-history-coverage="trend" aria-label="Confluency 변화">
       <div className="cell-sel-heading">
         <h4>Confluency 변화</h4>
-        {latest && options && <span>최근 {latest.value}%</span>}
+        <span>최근 {latest.value}%</span>
       </div>
-      {!latest && <p className="cell-sel-empty">Confluency 관찰값이 없습니다.</p>}
-      {latest && options && (
-        <>
-          <PlotFrame options={options} />
-          <p className="cell-sel-hint">관찰 당시 값 · {points.length}회 관찰</p>
-        </>
-      )}
-      {latest && !options && (
-        <div className="cell-stat">
-          <div className="cell-stat-main">
-            <strong>{latest.value}%</strong>
-            <span>{formatRecordDate(latest.at.toISOString())} 관찰</span>
-          </div>
-          <div className="cell-stat-bar" role="img" aria-label={`Confluency ${latest.value}%`}>
-            <i style={{ width: `${Math.min(100, Math.max(0, latest.value))}%` }} />
-          </div>
-          <p className="cell-sel-hint">최근 confluency · 관찰 당시 값 · 2회 이상 관찰하면 추이 그래프가 표시됩니다.</p>
-        </div>
-      )}
+      <PlotFrame options={options} />
+      <p className="cell-sel-hint">관찰 당시 값 · {points.length}회 관찰</p>
     </section>
   );
 }
@@ -596,7 +595,7 @@ function Metric({ label, value, unit }: { label: string; value: string | null; u
   );
 }
 
-/** A record as one card: type badge · date · actions, then its measurements as a label/value grid; long text stays folded. */
+/** A record keeps its memo above its measurements and supplemental details. */
 function RecordCard({ log: l, ws, onChanged }: { log: LogDto; ws: LineageWorkspace; onChanged(): void }) {
   const { text: note, snapshot } = splitConditionSnapshot(l.note);
   const p = l.passage;
@@ -611,6 +610,7 @@ function RecordCard({ log: l, ws, onChanged }: { log: LogDto; ws: LineageWorkspa
         </time>
         <RecordActions log={l} ws={ws} onChanged={onChanged} />
       </header>
+      {note && <p className="cell-rec-note">{note}</p>}
       <dl className="cell-rec-metrics">
         {l.confluencyPct !== null && <Metric label="Confluency" value={`${l.confluencyPct}%`} />}
         {l.cellsPerMl !== null && <Metric label="생세포 농도" value={formatCount(l.cellsPerMl)} unit="cells/mL" />}
@@ -658,7 +658,6 @@ function RecordCard({ log: l, ws, onChanged }: { log: LogDto; ws: LineageWorkspa
           ))}
         </dl>
       )}
-      {note && <p className="cell-rec-note">{note}</p>}
       {l.count && (
         <details className="cell-rec-fold">
           <summary>계수기 상세</summary>

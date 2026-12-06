@@ -1,3 +1,4 @@
+import { parse } from 'node-html-parser';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -16,9 +17,20 @@ const western: DashboardRecentExperiment = {
 };
 const emptyMessage = '아직 실험 기록이 없습니다.';
 
-function renderDashboard(recentExperiments: DashboardRecentExperiment[]) {
+interface CultureExample {
+  id: string;
+  observation: { pct: number; at: string } | null;
+  alerts: boolean;
+}
+
+function renderDashboard(recentExperiments: DashboardRecentExperiment[], examples: CultureExample[] = []) {
+  const activeCultures = examples.map(({ id, observation, alerts }) => ({
+    id, label: `보관 기록 ${id}`, lineId: 'line A', lineName: '자료 보관함', passage: 7, vessel: '보관함 B',
+    startedAt: '2026-10-01T12:00:00Z', daysInCulture: 2, lastLog: null, lastConfluency: observation,
+    daysSinceFeed: 2, feedOverdue: alerts, overPassage: alerts,
+  }));
   vi.mocked(useApiResource).mockReturnValue({
-    data: { activeCultures: [], lowStock: [], recentExperiments }, error: null, loading: false, reload: () => {},
+    data: { activeCultures, lowStock: [], recentExperiments }, error: null, loading: false, reload: () => {},
   });
   return renderToStaticMarkup(createElement(Router, { ssrPath: '/', children: createElement(Dashboard) }));
 }
@@ -42,4 +54,23 @@ describe('대시보드 최근 실험 기록', () => {
       expect(html).not.toContain(emptyMessage);
     }
   });
+});
+
+it('활성 배양의 실제 0%와 관찰 날짜·두 알림을 보존하고 미기록과 구분한다', () => {
+  const page = parse(renderDashboard([], [
+    { id: 'A&B', observation: { pct: 0, at: '2026-10-03T12:00:00Z' }, alerts: true },
+    { id: 'C', observation: null, alerts: false },
+  ]));
+  const rows = page.querySelectorAll('[data-dashboard-culture]');
+  const first = rows.find(row => row.textContent.includes('보관 기록 A&B'))!;
+  expect(first.querySelector('a')?.getAttribute('href')).toBe('/cells/line%20A?tab=lineage&node=A%26B');
+  expect(first.textContent).toContain('0%');
+  expect(first.querySelector('time')?.getAttribute('datetime')).toContain('2026-10-03');
+  expect(first.textContent).toContain('배지 교체 지연');
+  expect(first.textContent).toContain('최대 passage 초과');
+  const second = rows.find(row => row.textContent.includes('보관 기록 C'))!;
+  expect(second.textContent).toContain('관찰 기록 없음');
+  expect(second.textContent).not.toContain('0%');
+  expect(second.querySelector('time')).toBeNull();
+  expect(second.textContent).toContain('알림 없음');
 });

@@ -982,7 +982,7 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 .cell-sel-plates .cell-sel-chips {
   margin-top: 8px;
 }
-.cell-sel-section {
+.cell-history-coverage {
   margin-top: 22px;
 }
 .cell-sel-heading {
@@ -1011,38 +1011,13 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   line-height: 1.5;
   color: var(--pr-fg-dim);
 }
-.cell-stat {
-  padding: 2px 0;
-}
-.cell-stat-main {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.cell-stat-main strong {
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-.cell-stat-main span {
+.cell-history-observation {
   font-size: 12px;
-  color: var(--pr-fg-muted);
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
-.cell-stat-bar {
-  height: 6px;
-  margin-top: 10px;
-  border-radius: 999px;
-  background: var(--pr-line-strong);
-  overflow: hidden;
-}
-.cell-stat-bar i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--pr-accent);
+.cell-history-observation time {
+  color: var(--pr-fg-muted);
 }
 /* One card per record on a single timeline; the list has no scrollport of its own. */
 .cell-rec-list {

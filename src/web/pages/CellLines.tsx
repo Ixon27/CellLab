@@ -87,20 +87,24 @@ export function CellLines() {
       {groups.map((group) => (
         <section key={group} className="mb-6">
           <div className="mb-2 flex items-center gap-2 px-1">
-            <span className="workbench-eyebrow">{group}</span>
+            <h2 className="workbench-eyebrow">{group}</h2>
             <span className="text-[11px] tabular-nums text-fg-dim">{filtered.filter((l) => (l.category || '기타') === group).length}</span>
           </div>
-          <div className="workbench-panel divide-y divide-line">
+          <div className="@container workbench-panel divide-y divide-line">
             {filtered
               .filter((l) => (l.category || '기타') === group)
               .map((l) => (
-                <Link key={l.id} href={cellHref(`/cells/${l.id}`, q)} className="group flex items-center gap-4 px-4 py-4 hover:bg-hover">
+                <Link
+                  key={l.id}
+                  href={cellHref(`/cells/${l.id}`, q)}
+                  className="group grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-3.5 hover:bg-hover @xl:grid-cols-[2.25rem_minmax(0,1fr)_auto_auto] @4xl:grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,12rem)_auto_auto]"
+                >
                   <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line text-fg-muted">
-                    <FlaskConical size={17} strokeWidth={1.5} />
+                    <FlaskConical size={17} strokeWidth={1.5} aria-hidden />
                   </div>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <h3 className="truncate text-[14px] font-semibold">{l.name}</h3>
+                      <h3 className="min-w-0 text-[14px] leading-snug font-semibold [overflow-wrap:anywhere]">{l.name}</h3>
                       {l.caution && (
                         <span title={l.caution}>
                           <TriangleAlert size={13} className="text-warning" aria-label="주의 사항 있음" />
@@ -111,20 +115,20 @@ export function CellLines() {
                       {[l.species, [l.sourceBank, l.catalogNo].filter(Boolean).join(' ')].filter(Boolean).join(' · ')}
                     </p>
                   </div>
-                  <div className="hidden min-w-0 max-w-56 flex-1 text-[12px] text-fg-muted xl:block">
+                  <div className="hidden min-w-0 text-[12px] text-fg-muted @4xl:block">
                     <span className="block truncate">{l.activeProfileName || '배양 조건 미설정'}</span>
                   </div>
-                  <div className="flex shrink-0 gap-5 text-right text-[12px] tabular-nums">
+                  <dl className="col-span-2 col-start-2 row-start-2 grid w-full max-w-40 grid-cols-2 gap-x-3 text-xs text-fg-muted @xl:col-auto @xl:row-auto @xl:w-40">
                     <div>
-                      <span className="font-medium">{l.activeCultures}</span>
-                      <span className="ml-1.5 text-fg-dim">배양</span>
+                      <dt>활성 배양</dt>
+                      <dd className="mt-0.5 text-[14px] font-semibold tabular-nums text-fg">{l.activeCultures}</dd>
                     </div>
                     <div>
-                      <span className="font-medium">{l.vialsRemaining}</span>
-                      <span className="ml-1.5 text-fg-dim">바이알</span>
+                      <dt>보관 바이알</dt>
+                      <dd className="mt-0.5 text-[14px] font-semibold tabular-nums text-fg">{l.vialsRemaining}</dd>
                     </div>
-                  </div>
-                  <ArrowUpRight size={14} className="shrink-0 text-fg-dim group-hover:text-fg" aria-hidden />
+                  </dl>
+                  <ArrowUpRight size={14} className="col-start-3 row-start-1 text-fg-dim group-hover:text-fg @xl:col-auto @xl:row-auto" aria-hidden />
                 </Link>
               ))}
           </div>
