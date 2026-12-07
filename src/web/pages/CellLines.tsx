@@ -42,13 +42,15 @@ export function CellLines() {
   }
 
   const query = q.trim().toLowerCase();
-  const filtered = (query ? lines?.filter((l) => [l.name, l.species, ...l.tags].join(' ').toLowerCase().includes(query)) : lines) ?? [];
+  const filtered = (query ? lines?.filter(l =>
+    [l.name, l.species, l.sourceBank, l.catalogNo, l.cellosaurusAc, ...l.synonyms, ...l.tags].join(' ').toLowerCase().includes(query),
+  ) : lines) ?? [];
   const groups = [...new Set(filtered.map((l) => l.category || '기타'))];
   return (
     <div className="workbench-page">
       <PageHeader
         title="세포주"
-        note="이름, 태그, 종으로 세포주를 찾고 계보와 기록을 엽니다."
+        note="이름·별칭·태그·종 또는 분양처와 카탈로그 번호로 찾을 수 있습니다."
         actions={
           <button className={primaryBtnCls} onClick={openRegistration}>
             <Plus size={14} />
@@ -64,7 +66,7 @@ export function CellLines() {
             role="searchbox"
             className={`${inputCls} !pl-8 ${q ? '!pr-9' : ''}`}
             aria-label="세포주 검색"
-            placeholder="이름, 태그, 종으로 검색"
+            placeholder="이름, 분양처, 카탈로그 번호 등"
             value={q}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -139,7 +141,7 @@ export function CellLines() {
           <FlaskConical size={24} strokeWidth={1.3} className="mx-auto mb-3 text-fg-dim" />
           <p className="font-medium">{query ? '검색 결과가 없습니다' : '첫 세포주를 등록하세요'}</p>
           <p className="mb-5 mt-1 text-[12px] text-fg-muted">
-            {query ? '다른 이름, 태그나 종으로 검색해 보세요.' : 'Cellosaurus에서 찾거나 직접 입력할 수 있습니다.'}
+            {query ? '다른 이름이나 분양처, 카탈로그 번호로 검색해 보세요.' : 'Cellosaurus에서 찾거나 직접 입력할 수 있습니다.'}
           </p>
           {query ? (
             <button className={btnCls} onClick={clearSearch}>전체 세포주 보기</button>

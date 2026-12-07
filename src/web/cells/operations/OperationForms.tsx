@@ -31,7 +31,6 @@ export function FeedForm({ line, culture, profiles, initialAt, initialLog, onSav
   const [added, setAdded] = useState(String(old?.addedMl ?? ''));
   const [medium, setMedium] = useState(old?.mediumLabel ?? '');
   const [productId, setProductId] = useState<string | null>(old?.mediumProductId ?? null);
-  const [productLabel, setProductLabel] = useState('');
   const [note, setNote] = useState(initialLog?.note ?? '');
   const [records, setRecords] = useState<Record<string, string>>({});
   const protocol = useProtocolRunDraft(initialLog?.protocolRun);
@@ -148,15 +147,10 @@ export function FeedForm({ line, culture, profiles, initialAt, initialLog, onSav
       </FieldRow>
       <Field label="기본 배지 제품 연결 (선택)">
         <MediumProductPicker
-          label={productLabel}
-          ariaLabel="배지 제품"
+          ariaLabel="기본 배지 제품"
           value={productId}
           kind="base_medium"
-          onChange={(v) => {
-            setProductId(v.productId);
-            setProductLabel(v.label);
-            if (v.product && !medium) setMedium(v.label);
-          }}
+          onChange={(choice) => setProductId(choice.productId)}
         />
       </Field>
       <Field label="메모">

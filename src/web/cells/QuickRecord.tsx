@@ -5,9 +5,8 @@ import { Field, inputCls, primaryBtnCls } from '../components/Dialog';
 import { EndCultureDialog, FreezeDialog, PassageDialog } from './dialogs/CultureDialogs';
 import { ObservationForm } from './operations/ObservationForm';
 import { FeedForm } from './operations/OperationForms';
-import { composeOperationNote, FormError, isoFromInput, localInput, PlanRecordSection, RecordFooter, RecordTarget, useRecordDraft, useRecordError } from './operations/common';
+import { FormError, isoFromInput, localInput, RecordFooter, RecordTarget, useRecordDraft, useRecordError } from './operations/common';
 import { requestEditTransition } from '../state/edit-transition';
-import { executionProfile } from './culture-plan-state';
 import { sourceCellsPerVial } from './lineage-source';
 import type { LineageWorkspace } from './RecordActions';
 
@@ -41,21 +40,19 @@ export function QuickRecord({
   const [note, setNote] = useState('');
   const [performer, setPerformer] = useState('');
   const [mycoplasma, setMycoplasma] = useState('pending');
-  const [records, setRecords] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const { root, error, clearError, showError, validate } = useRecordError();
   const [draftKey, resetDraft] = useState(0);
   const [action, setAction] = useState<DialogAction | null>(null);
   const isAction = type === 'passage' || type === 'freeze' || type === 'end';
   const ActionDialog = action === 'passage' ? PassageDialog : action === 'freeze' ? FreezeDialog : action === 'end' ? EndCultureDialog : null;
-  const draft = useRecordDraft({ at, note, performer, mycoplasma, records }, save, `${culture.label} · ${RECORD_TYPES[type]}`, () => reset(type));
+  const draft = useRecordDraft({ at, note, performer, mycoplasma }, save, `${culture.label} · ${RECORD_TYPES[type]}`, () => reset(type));
   function reset(next: RecordType) {
-    const fields = { at: localInput(), note: '', performer: '', mycoplasma: 'pending', records: {} };
+    const fields = { at: localInput(), note: '', performer: '', mycoplasma: 'pending' };
     setAt(fields.at);
     setNote(fields.note);
     setPerformer(fields.performer);
     setMycoplasma(fields.mycoplasma);
-    setRecords(fields.records);
     draft.markSaved(fields);
     clearError();
     setType(next);
@@ -72,7 +69,7 @@ export function QuickRecord({
         json: {
           type,
           at: isoFromInput(at),
-          note: composeOperationNote(note, executionProfile(profiles, culture).profile, 'feed', records),
+          note,
           extra: performer.trim() ? { 수행자: performer.trim() } : {},
           mycoplasma: type === 'mycoplasma' ? mycoplasma : null,
         },
@@ -165,7 +162,6 @@ export function QuickRecord({
               <Field label="메모">
                 <textarea className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} />
               </Field>
-            <PlanRecordSection profiles={profiles} culture={culture} stage="feed" lineId={line.id} records={records} onRecords={setRecords} />
           </fieldset>
           <FormError>{error}</FormError>
           <div className="record-form-actions">

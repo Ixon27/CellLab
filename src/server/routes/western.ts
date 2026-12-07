@@ -3,6 +3,7 @@ import { nanoid } from 'nanoid';
 import { computeBradford, validateBradfordData } from '../../shared/bradford';
 import {
   WESTERN_UNKNOWN_BRADFORD_CONCENTRATION,
+  WESTERN_MAX_SAMPLES,
   createWesternData,
   hasManualWesternLanes,
   setDefaultWesternLanes,
@@ -10,6 +11,7 @@ import {
   validateWesternLoading,
   westernAutoRecord,
   westernImportedConcentration,
+  westernLocalCalendarDate,
 } from '../../shared/western';
 import type { WesternData, WesternRunMeta } from '../../shared/western';
 import { db, now, parseJsonColumn } from '../db';
@@ -28,9 +30,15 @@ function view(row: RunRow) {
   const { data, ...run } = row;
   return { run, data: validateWesternData(parseJsonColumn(data, null)) };
 }
+const TITLE_LIMIT = 200;
 function cleanTitle(v: unknown): string {
-  if (typeof v !== 'string' || !v.trim() || v.trim().length > 200) throw new HttpError(400, '제목은 1–200자여야 합니다');
+  if (typeof v !== 'string' || !v.trim() || v.trim().length > TITLE_LIMIT) throw new HttpError(400, '제목은 1–200자여야 합니다');
   return v.trim();
+}
+function handoffTitle(assayTitle: string, day: string): string {
+  const suffix = ` · Western ${day}`;
+  const source = assayTitle.slice(0, TITLE_LIMIT - suffix.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+  return source + suffix;
 }
 function creationDate(value: unknown): string {
   const message = '실험일이 올바르지 않습니다';
@@ -46,7 +54,7 @@ function protocolId(v: unknown): string | null {
     throw new HttpError(400, '프로토콜을 찾을 수 없습니다');
   return v;
 }
-function importBradford(data: WesternData, input: unknown): WesternData {
+function importBradford(data: WesternData, input: unknown) {
   if (!input || typeof input !== 'object') throw new HttpError(400, 'Bradford 선택 정보가 올바르지 않습니다');
   const { id, sampleIndexes } = input as { id: unknown; sampleIndexes: unknown };
   if (
@@ -56,6 +64,8 @@ function importBradford(data: WesternData, input: unknown): WesternData {
     new Set(sampleIndexes).size !== sampleIndexes.length
   )
     throw new HttpError(400, '가져올 시료를 선택하세요');
+  if (data.samples.length + sampleIndexes.length > WESTERN_MAX_SAMPLES)
+    throw new HttpError(400, `시료는 최대 ${WESTERN_MAX_SAMPLES}개까지 기록할 수 있습니다`);
   const assay = db.prepare('SELECT title,data FROM bradford_assays WHERE id=?').get(id) as { title: string; data: string } | undefined;
   if (!assay) throw new HttpError(404, 'Bradford 정량을 찾을 수 없습니다');
   const source = validateBradfordData(parseJsonColumn(assay.data, null)),
@@ -86,7 +96,7 @@ function importBradford(data: WesternData, input: unknown): WesternData {
   }
   if (!keepPlacement) setDefaultWesternLanes(data);
   data.record.r07 = [data.record.r07, `${assay.title}: ${notes.join(', ')}`].filter(Boolean).join('\n');
-  return validateWesternData(data);
+  return { data: validateWesternData(data), assayTitle: assay.title };
 }
 western.get('/western', (c) =>
   c.json(
@@ -99,14 +109,21 @@ western.get('/western', (c) =>
 );
 western.post('/western', async (c) => {
   const body = await c.req.json();
-  const timestamp = now(),
-    id = nanoid(12),
-    title = body.title === undefined ? `Western ${timestamp.slice(0, 10)}` : cleanTitle(body.title);
-  const performedAt = body.performedAt === undefined ? timestamp : creationDate(body.performedAt);
+  const timestamp = now();
+  const id = nanoid(12);
+  const day = body.performedAt === undefined && body.fromBradford !== undefined
+    ? westernLocalCalendarDate(new Date(timestamp))
+    : body.performedAt;
+  const performedAt = day === undefined ? timestamp : creationDate(day);
+  let title = body.title === undefined ? `Western ${performedAt.slice(0, 10)}` : cleanTitle(body.title);
   let data = createWesternData();
   try {
     if (body.loading !== undefined) data.loading = validateWesternLoading(body.loading);
-    if (body.fromBradford !== undefined) data = importBradford(data, body.fromBradford);
+    if (body.fromBradford !== undefined) {
+      const imported = importBradford(data, body.fromBradford);
+      data = imported.data;
+      if (body.title === undefined) title = handoffTitle(imported.assayTitle, performedAt.slice(0, 10));
+    }
     const auto = westernAutoRecord(data);
     data.record.r08 = auto.r08;
     data.record.r09 = auto.r09;
@@ -132,6 +149,13 @@ western.put('/western/:id', async (c) => {
   let data;
   try {
     data = body.data === undefined ? view(row).data : validateWesternData(body.data);
+    if (body.data !== undefined && data.lanes.length !== data.wells) {
+      const previous = view(row).data;
+      const mismatch = data.lanes.length - data.wells;
+      const priorMismatch = previous.lanes.length - previous.wells;
+      if (Math.sign(mismatch) !== Math.sign(priorMismatch) || Math.abs(mismatch) > Math.abs(priorMismatch))
+        throw new Error('레인 수는 선택한 웰 수와 일치해야 합니다');
+    }
   } catch (e) {
     throw new HttpError(400, (e as Error).message);
   }
@@ -157,7 +181,7 @@ western.post('/western/:id/import-bradford', async (c) => {
   const row = getRun(c.req.param('id'));
   let data;
   try {
-    data = importBradford(view(row).data, input);
+    ({ data } = importBradford(view(row).data, input));
   } catch (e) {
     if (e instanceof HttpError) throw e;
     throw new HttpError(400, (e as Error).message);

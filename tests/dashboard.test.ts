@@ -23,7 +23,7 @@ interface CultureExample {
   alerts: boolean;
 }
 
-function renderDashboard(recentExperiments: DashboardRecentExperiment[], examples: CultureExample[] = [], remaining: number[] = []) {
+function renderDashboard(recentExperiments: DashboardRecentExperiment[], examples: CultureExample[] = [], remaining: number[] = [], hasRegisteredLines = !!(examples.length || remaining.length)) {
   const activeCultures = examples.map(({ id, observation, alerts }) => ({
     id, label: `보관 기록 ${id}`, lineId: 'line A', lineName: '자료 보관함', passage: 7, vessel: '보관함 B',
     startedAt: '2026-10-01T12:00:00Z', daysInCulture: 2, lastLog: null, lastConfluency: observation,
@@ -31,7 +31,7 @@ function renderDashboard(recentExperiments: DashboardRecentExperiment[], example
   }));
   const lowStock = remaining.map((vialsRemaining, i) => ({ lineId: 'line A', lotId: `lot-${i}`, label: `재고 ${i}`, lineName: '자료 보관함', vialsRemaining }));
   vi.mocked(useApiResource).mockReturnValue({
-    data: { activeCultures, lowStock, recentExperiments }, error: null, loading: false, reload: () => {},
+    data: { hasRegisteredLines, activeCultures, lowStock, recentExperiments }, error: null, loading: false, reload: () => {},
   });
   return renderToStaticMarkup(createElement(Router, { ssrPath: '/', children: createElement(Dashboard) }));
 }
@@ -55,6 +55,14 @@ describe('대시보드 최근 실험 기록', () => {
       expect(html).not.toContain(emptyMessage);
     }
   });
+});
+
+it('활성 배양이 없을 때 처음 등록할 사용자와 기존 기록을 읽을 사용자를 서로 다른 곳으로 안내한다', () => {
+  const action = (registered: boolean) => parse(renderDashboard([], [], [], registered))
+    .querySelector('[aria-labelledby="dashboard-active-cultures"] .space-y-1 a');
+  expect(action(false)?.getAttribute('href')).toBe('/cells?action=register');
+  expect(action(true)?.getAttribute('href')).toBe('/cells');
+  expect(action(true)?.textContent).toBe('등록 세포주 보기');
 });
 
 it('활성 배양의 실제 0%와 관찰 날짜·두 알림을 보존하고 미기록과 구분한다', () => {

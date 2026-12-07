@@ -12,6 +12,7 @@ import {
   type Rep,
 } from '../../shared/bradford';
 import type { CellLineDetailDto, CellLineListItem } from '../../shared/cell-line';
+import { westernLocalCalendarDate } from '../../shared/western';
 import { DEFAULT_LOADING } from '../../shared/western-defaults';
 import { api } from '../api';
 import { Dialog, btnCls, iconBtnCls, inputCls, primaryBtnCls, smallIconBtnCls, solidDangerBtnCls } from '../components/Dialog';
@@ -301,11 +302,12 @@ export function BradfordEditor({ id }: { id: string }) {
       throw new Error('표시된 수치 입력을 확인한 후 다시 시도하세요');
     }
     const version = revision.current;
+    const performedAt = westernLocalCalendarDate(new Date());
     if (!(await saveEdits())) throw new Error('정량 실험이 저장되지 않아 보내지 못했습니다');
     if (version !== revision.current) throw new Error('정량 데이터가 변경되었습니다. 시료를 확인한 후 다시 시도하세요');
     const res = await api<{ run: { id: string } }>('/api/western', {
       method: 'POST',
-      json: { fromBradford: { id, sampleIndexes }, loading },
+      json: { fromBradford: { id, sampleIndexes }, loading, performedAt },
     });
     navigate(`/western/${res.run.id}`);
   }

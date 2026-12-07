@@ -76,7 +76,7 @@ export function WesternList() {
                   <Rows3 size={17} strokeWidth={1.5} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h2 className="truncate text-[14px] font-semibold">{r.title}</h2>
+                  <h2 className="truncate text-[14px] font-semibold" title={r.title}>{r.title}</h2>
                   <p className="mt-0.5 text-[12px] tabular-nums text-fg-muted">{r.performed_at.slice(0, 10)}</p>
                 </div>
                 <span className={`inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium ${STATUS[r.status].cls}`}>

@@ -1,7 +1,7 @@
 import { formatCount } from '../../shared/cell-count';
 import type { LogDto } from '../../shared/cell-line';
 import { LEFTOVER_LABELS, plateList, RESERVED_EXTRA_KEYS } from '../../shared/culture-operations';
-import { splitConditionSnapshot } from '../../shared/culture-plan';
+import { CONDITION_SNAPSHOT_HEADING, splitConditionSnapshot } from '../../shared/culture-plan';
 
 /** Display values only: the other table columns already show the operation, culture, and confluency. */
 function recordFacts(log: LogDto): string[] {
@@ -43,11 +43,31 @@ function takePreview(facts: string[]): string | undefined {
   return shortest === -1 ? undefined : facts.splice(shortest, 1)[0];
 }
 
+const snapshotPrefix = `${CONDITION_SNAPSHOT_HEADING}\n`;
+// Match the ordered machine-written metadata, not a heading or a mention of feed in arbitrary memo text.
+const legacyFeedHeader = /조건 세트: [\s\S]{1,120}? \([\w-]{12}\)\n조건 수정 시각: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\n작업: 관찰·배지 교체\n등록 지침: /y;
+
+export function recordNoteDisplay({ note, type, operation }: Pick<LogDto, 'note' | 'type' | 'operation'>) {
+  if (!operation && (type === 'note' || type === 'treatment' || type === 'mycoplasma')) {
+    for (let start = note.indexOf(snapshotPrefix); start >= 0; start = note.indexOf(snapshotPrefix, start + snapshotPrefix.length)) {
+      if (start !== 0 && note[start - 1] !== '\n') continue;
+      legacyFeedHeader.lastIndex = start + snapshotPrefix.length;
+      if (!legacyFeedHeader.test(note)) continue;
+      return {
+        text: note.slice(0, start).trimEnd(),
+        snapshot: note.slice(start),
+        snapshotLabel: '이전 버전이 자동 첨부한 조건 · 배지 교체 기록 아님',
+      };
+    }
+    return { text: note, snapshot: '', snapshotLabel: null };
+  }
+  // Storage trims the leading newline of snapshots without a memo.
+  const parts = note.startsWith('[사용 조건 스냅샷') ? { text: '', snapshot: note } : splitConditionSnapshot(note);
+  return { ...parts, snapshotLabel: null };
+}
+
 export function JournalNote({ log }: { log: LogDto }) {
-  // Saved notes are trimmed by the server, so a snapshot can also start at the first character.
-  const { text, snapshot } = log.note.startsWith('[사용 조건 스냅샷')
-    ? { text: '', snapshot: log.note }
-    : splitConditionSnapshot(log.note);
+  const { text, snapshot, snapshotLabel } = recordNoteDisplay(log);
   const facts = recordFacts(log);
   const primary = text || takePreview(facts);
   const author = log.extra['수행자']?.trim();
@@ -69,13 +89,13 @@ export function JournalNote({ log }: { log: LogDto }) {
       {changed > 0 && <div className="cell-log-sop">SOP 변경 {changed}단계</div>}
       {hasDetails && (
         <details className="cell-rec-fold" onClick={(event) => event.stopPropagation()}>
-          <summary>기록 상세</summary>
+          <summary>기록 상세{snapshotLabel && ` · ${snapshotLabel}`}</summary>
           {facts.length > 0 && (
             <ul className="cell-log-facts">
               {facts.map((fact, i) => <li key={i}>{fact}</li>)}
             </ul>
           )}
-          {snapshot && <p>{snapshot.replace(/^(조건 세트: [^\r\n]+) \([\w-]{12}\)$/m, '$1')}</p>}
+          {snapshot && <p>{snapshotLabel ? snapshot : snapshot.replace(/^(조건 세트: [^\r\n]+) \([\w-]{12}\)$/m, '$1')}</p>}
           {run && (
             <>
               <p><strong>프로토콜 · {run.title}{run.version && ` (${run.version})`}</strong></p>

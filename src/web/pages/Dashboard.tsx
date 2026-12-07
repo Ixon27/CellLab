@@ -8,6 +8,7 @@ import { btnCls, primaryBtnCls } from '../components/Dialog';
 import { LoadError, PageHeader } from '../components/Workbench';
 
 interface DashboardData {
+  hasRegisteredLines: boolean;
   activeCultures: {
     id: string;
     label: string;
@@ -81,11 +82,11 @@ export function Dashboard() {
             </div>
             {data.activeCultures.length === 0 ? (
               <div className="space-y-1 px-4 py-8 text-center text-sm text-fg-muted">
-                <p className="font-medium text-fg">활성 배양이 없습니다.</p>
-                세포주를 등록하고 stock을 입고하세요{' '}
-                <Link href="/cells?action=register" className="ml-2 text-accent">
-                  세포주 등록
-                </Link>
+                <p className="font-medium text-fg">{data.hasRegisteredLines ? '현재 활성 배양이 없습니다.' : '아직 등록된 세포주가 없습니다.'}</p>
+                {data.hasRegisteredLines ? <>
+                  기존 기록과 보관 바이알은 그대로 확인할 수 있습니다.{' '}
+                  <Link href="/cells" className="ml-2 text-accent">등록 세포주 보기</Link>
+                </> : <Link href="/cells?action=register" className="text-accent">첫 세포주 등록</Link>}
               </div>
             ) : (
               [attention, other].map((group, index) => {

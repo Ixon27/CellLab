@@ -23,6 +23,7 @@ export interface MediumProductChoice {
 /**
  * Pick a registered medium / serum / antibiotic / reagent product, or type a free label (productId null).
  * Registered products fill the label; the caller decides what to freeze from `product`.
+ * Omit `label` when the caller manages its own separate name field and only needs a product link.
  */
 export function MediumProductPicker({
   value,
@@ -34,7 +35,7 @@ export function MediumProductPicker({
   disabled = false,
 }: {
   value: string | null;
-  label: string;
+  label?: string;
   onChange(next: MediumProductChoice): void;
   kind?: MediumProductKind;
   placeholder?: string;
@@ -53,10 +54,10 @@ export function MediumProductPicker({
         value={value ?? ''}
         onChange={(e) => {
           const product = items?.find((p) => p.id === e.target.value) ?? null;
-          onChange({ productId: product ? product.id : null, label: product ? product.label : label, product });
+          onChange({ productId: product ? product.id : null, label: product?.label ?? label ?? '', product });
         }}
       >
-        <option value="">직접 입력 (제품 미연결)</option>
+        <option value="">{label === undefined ? '제품 연결 안 함' : '직접 입력 (제품 미연결)'}</option>
         {value && items && !selected && <option value={value}>(삭제되었거나 찾을 수 없는 제품)</option>}
         {candidates.map((p) => (
           <option key={p.id} value={p.id}>
@@ -66,7 +67,7 @@ export function MediumProductPicker({
         ))}
       </select>
       {error && <p className="text-[12px] text-danger">제품 목록을 불러오지 못했습니다: {error}</p>}
-      {!value && (
+      {!value && label !== undefined && (
         <input
           className={inputCls}
           aria-label={`${ariaLabel} 이름`}

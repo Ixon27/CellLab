@@ -220,5 +220,6 @@ lineage.get('/dashboard', (c) => {
     ORDER BY dashboard_timestamp(performedAt) DESC, dashboard_timestamp(createdAt) DESC, id DESC, kind ASC
     LIMIT 10
   `).all() as unknown as DashboardRecentExperiment[];
-  return c.json({ activeCultures, lowStock, recentExperiments });
+  const hasRegisteredLines = activeCultures.length > 0 || !!db.prepare('SELECT 1 FROM cell_lines LIMIT 1').get();
+  return c.json({ hasRegisteredLines, activeCultures, lowStock, recentExperiments });
 });

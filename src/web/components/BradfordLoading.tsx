@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, TriangleAlert } from 'lucide-react';
 import type { BradfordData } from '../../shared/bradford';
+import { WESTERN_DEFAULT_WELLS, WESTERN_MAX_SAMPLES, westernDefaultLaneCapacity } from '../../shared/western';
 import type { WesternData } from '../../shared/western';
 import { DEFAULT_LOADING } from '../../shared/western-defaults';
 import { btnCls, inputCls, primaryBtnCls } from './Dialog';
@@ -23,16 +24,18 @@ export function BradfordLoading({ data, handoff, onChange, onCreateWestern, onSe
   const [error, setError] = useState('');
   const { rows, usable, chosen, warned, curveWarnings } = handoff;
   const all = usable.length > 0 && chosen.length === usable.length;
-  const needsReview = warned.length > 0 || curveWarnings.length > 0;
+  const overLimit = chosen.length > WESTERN_MAX_SAMPLES;
+  const unassigned = Math.max(0, chosen.length - westernDefaultLaneCapacity(WESTERN_DEFAULT_WELLS));
+  const needsReview = warned.length > 0 || curveWarnings.length > 0 || unassigned > 0;
   const excluded = rows.length - usable.length;
-  const reviewOpen = review && needsReview && chosen.length > 0;
+  const reviewOpen = review && needsReview && chosen.length > 0 && !overLimit;
   const reviewPanel = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (reviewOpen) reviewPanel.current?.focus();
   }, [reviewOpen]);
 
   async function send() {
-    if (!chosen.length) return;
+    if (!chosen.length || overLimit) return;
     setPending(true);
     setError('');
     try {
@@ -152,12 +155,21 @@ export function BradfordLoading({ data, handoff, onChange, onCreateWestern, onSe
       ) : (
         <p className="workbench-empty">시료 농도가 계산되면 여기서 보낼 시료를 고릅니다.</p>
       )}
+      {overLimit ? (
+        <p role="alert" className="text-[12.5px] text-danger">한 Western 실험에는 시료를 최대 {WESTERN_MAX_SAMPLES}개까지 보낼 수 있습니다. 보낼 시료를 다시 고르세요.</p>
+      ) : unassigned > 0 && (
+        <p role="status" className="flex items-start gap-2 text-[12.5px] text-warning">
+          <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
+          기본 {WESTERN_DEFAULT_WELLS}웰 배치에서 {unassigned}개 시료는 미배치 상태로 남습니다. 선택한 시료는 모두 전달됩니다.
+        </p>
+      )}
       {error && <p role="alert" className="text-[12.5px] text-danger">{error}</p>}
       {reviewOpen ? (
         <section ref={reviewPanel} tabIndex={-1} aria-label="Western 전달 경고 확인" className="rounded-lg border border-warning/30 bg-warning-soft p-3">
           <h3 className="flex items-center gap-2 text-[13px] font-semibold text-warning">
             <TriangleAlert size={15} aria-hidden /> 경고를 확인한 뒤 전달하세요
           </h3>
+          {unassigned > 0 && <p className="mt-1 text-[12.5px]">남는 시료 {unassigned}개는 삭제되지 않습니다. Western에서 웰 수를 바꾸거나 직접 레인에 연결할 수 있습니다.</p>}
           <ul className="mt-1 space-y-0.5 text-[12.5px]">
             {curveWarnings.map((warning) => <li key={warning}>{warning}</li>)}
             {warned.map(({ name, warnings }, i) => <li key={i}>{name}: {warnings.join(' · ')}</li>)}
@@ -174,7 +186,7 @@ export function BradfordLoading({ data, handoff, onChange, onCreateWestern, onSe
         <div className="flex justify-end">
           <button
             className={primaryBtnCls}
-            disabled={!chosen.length || pending}
+            disabled={!chosen.length || overLimit || pending}
             onClick={() => {
               setError('');
               if (needsReview) setReview(true);

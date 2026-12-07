@@ -9,22 +9,32 @@ vi.mock('../src/server/config', async (importOriginal) => {
 import { createApp } from '../src/server/app';
 import { db, now } from '../src/server/db';
 import {
+  WESTERN_EMPTY_LANE,
   antibodyMix,
   createWesternData,
   defaultLanes,
   eclMix,
   gelRecipe,
   loadingPlan,
+  removeWesternRow,
   renameWesternSample,
+  resizeWesternLanes,
+  restoreWesternRow,
   setDefaultWesternLanes,
   validateWesternData,
   validateWesternLoading,
   westernAutoRecord,
+  westernLaneMap,
+  westernLocalCalendarDate,
   westernMarkdown,
 } from '../src/shared/western';
 import { DEFAULT_LOADING, LOADING_PRESETS, WASH_SUMMARY, WESTERN_RECORD_FIELDS } from '../src/shared/western-defaults';
 
 const app = createApp();
+const json = (method: 'POST' | 'PUT', body: unknown) => ({
+  method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+});
+
 describe('Western 계산', () => {
   it.each([
     [1, 20, 0],
@@ -73,11 +83,72 @@ describe('Western 계산', () => {
     expect(antibodyMix(1000, 1000)).toEqual({ antibodyUl: 1, diluentUl: 999 });
     expect(eclMix(2)).toEqual({ ecl1: 200, ecl2: 200, tbst: 200, total: 600 });
   });
-  it('레인 초기화와 확장', () => {
-    const lanes = defaultLanes(['a', 'b']);
-    expect(lanes).toHaveLength(10);
-    expect(lanes[1]).toBe('Ladder');
-    expect(defaultLanes(Array.from({ length: 12 }, (_, i) => `시료 ${i}`))).toHaveLength(16);
+  it.each([[10, 8, 6], [12, 8, 8], [15, 17, 11]])(
+    '%i웰 기본 배치에서 시료 %i개 중 %i개만 연결하고 나머지는 보존한다',
+    (wells, sampleCount, placed) => {
+      const data = createWesternData();
+      data.samples = Array.from({ length: sampleCount }, (_, i) => ({
+        id: `sample-${i}`, name: `시료 ${i + 1}`, concUgPerUl: null, source: null,
+      }));
+      setDefaultWesternLanes(data, wells);
+      expect(data.lanes).toEqual([
+        WESTERN_EMPTY_LANE, 'Ladder', ...data.samples.slice(0, placed).map((s) => s.name), 'Ladder',
+        ...Array(wells - placed - 3).fill(WESTERN_EMPTY_LANE),
+      ]);
+      expect(data.lanes).toEqual(defaultLanes(data.samples.map((s) => s.name), wells));
+      expect(westernLaneMap(data).unassigned.map((s) => s.name)).toEqual(
+        Array.from({ length: sampleCount - placed }, (_, i) => `시료 ${placed + i + 1}`),
+      );
+    },
+  );
+  it('배치된 후반 레인 때문에 축소할 수 없으면 수동 레이블과 연결을 보존한다', () => {
+    const data = createWesternData();
+    data.samples.push({ id: 'a', name: '연결 시료', concUgPerUl: null, source: null });
+    resizeWesternLanes(data, 12);
+    data.lanes[10] = '수동 레이블';
+    data.lanes[11] = '연결 시료';
+    data.laneSampleIds[11] = 'a';
+    resizeWesternLanes(data, 10);
+    expect(data.wells).toBe(12);
+    expect(data.lanes.slice(10)).toEqual(['수동 레이블', '연결 시료']);
+    expect(data.laneSampleIds[11]).toBe('a');
+    resizeWesternLanes(data, 15);
+    expect(data.lanes.slice(10)).toEqual(['수동 레이블', '연결 시료', ...Array(3).fill(WESTERN_EMPTY_LANE)]);
+    expect(data.laneSampleIds[11]).toBe('a');
+  });
+  it('시료 삭제는 해당 시료 ID와 연결된 레인만 비운다', () => {
+    const data = createWesternData();
+    data.samples = ['a', 'b'].map((id) => ({ id, name: '동명 시료', concUgPerUl: null, source: null }));
+    setDefaultWesternLanes(data);
+    data.lanes[7] = data.lanes[8] = '동명 시료';
+    data.laneSampleIds[8] = 'a';
+    removeWesternRow(data, 'sample', 'a', new Map());
+    expect(data.samples.map((sample) => sample.id)).toEqual(['b']);
+    expect(data.lanes.slice(2, 4)).toEqual([WESTERN_EMPTY_LANE, '동명 시료']);
+    expect(data.lanes.slice(7, 9)).toEqual(['동명 시료', WESTERN_EMPTY_LANE]);
+    expect(data.laneSampleIds.slice(2, 4)).toEqual([null, 'b']);
+    expect(data.laneSampleIds[8]).toBeNull();
+  });
+  it('삭제한 행을 다시 끼우되 그동안 바뀐 레인과 새로 기록한 행은 유지한다', () => {
+    const data = createWesternData();
+    data.samples = ['a', 'b', 'c'].map((id) => ({ id, name: id, concUgPerUl: 5, source: null }));
+    setDefaultWesternLanes(data);
+    data.lanes[8] = 'b';
+    data.laneSampleIds[8] = 'b';
+    data.lanes[9] = 'b';
+    data.laneSampleIds[9] = 'b';
+    const order = new Map<string, number>();
+    const b = removeWesternRow(data, 'sample', 'b', order)!;
+    const c = removeWesternRow(data, 'sample', 'c', order)!;
+    data.samples.push({ id: 'd', name: '새 시료', concUgPerUl: null, source: null });
+    data.lanes[8] = '삭제 후 직접 입력';
+    expect(restoreWesternRow(data, b, order, (i) => i !== 9)).toBe(2);
+    restoreWesternRow(data, c, order, () => true);
+    expect(data.samples.map((s) => s.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(data.samples[1]).toMatchObject({ name: 'b', concUgPerUl: 5 });
+    expect(data.lanes.slice(3, 5)).toEqual(['b', 'c']);
+    expect(data.laneSampleIds.slice(3, 5)).toEqual(['b', 'c']);
+    expect(data.lanes.slice(8)).toEqual(['삭제 후 직접 입력', WESTERN_EMPTY_LANE]);
   });
   it('실험실 노트 로딩 프리셋과 원문 기록란', () => {
     expect(LOADING_PRESETS[1]).toMatchObject({ proteinUg: 20, finalUl: 15, sampleBufferX: 5 });
@@ -110,6 +181,8 @@ describe('Western 계산', () => {
     ];
     legacy.lanes = ['사용자 메모', '중복', '고유', 'Ladder', '고유'];
     const data = validateWesternData(legacy);
+    expect(westernLaneMap(data).visible).toEqual([...legacy.lanes, ...Array(5).fill(WESTERN_EMPTY_LANE)]);
+    expect(data.lanes).toEqual(legacy.lanes);
     renameWesternSample(data, 0, '기록 수정');
     renameWesternSample(data, 1, '다른 시료');
     renameWesternSample(data, 3, '(빈 칸)');
@@ -141,6 +214,8 @@ describe('Western API', () => {
       title: '날짜를 지정한 Western',
       performed_at: '2024-02-29T00:00:00.000Z',
     });
+    const list = (await (await app.request('/api/western')).json()) as WesternRunView['run'][];
+    expect(list.find((item) => item.id === run.id)).toMatchObject({ title: '날짜를 지정한 Western', performed_at: '2024-02-29T00:00:00.000Z' });
   });
   it.each(['', null, '2023-02-29', '2024-04-31', '2024-2-29', '2024-02-29T00:00:00Z'])(
     'POST에서 잘못된 실험일을 거부한다: %j',
@@ -200,6 +275,8 @@ describe('Western API', () => {
     expect(res.status).toBe(201);
     const v = (await res.json()) as WesternRunView;
     expect(v.run.id).toHaveLength(12);
+    const localDay = westernLocalCalendarDate(new Date(v.run.created_at));
+    expect(v.run).toMatchObject({ title: `정량 실험 · Western ${localDay}`, performed_at: `${localDay}T00:00:00.000Z` });
     expect(v.data.samples[0].concUgPerUl).toBeCloseTo(2.5);
     expect(v.data.samples[0].source).toMatchObject({
       bradfordId: 'western-assay', sampleIndex: 0, assayTitle: '정량 실험', sampleName: 'HeLa',
@@ -215,12 +292,12 @@ describe('Western API', () => {
     const override = { proteinUg: 30, finalUl: 20, sampleBufferX: 4 };
     const customResponse = await app.request('/api/western', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fromBradford: { id: 'western-assay', sampleIndexes: [0] }, loading: override }),
+      body: JSON.stringify({ fromBradford: { id: 'western-assay', sampleIndexes: [0] }, loading: override, performedAt: '2026-12-07' }),
     });
     expect(customResponse.status).toBe(201);
     const custom = (await customResponse.json()) as WesternRunView;
-    expect(custom.run.performed_at).toBe(custom.run.created_at);
-    expect(custom.run.title).toBe(`Western ${custom.run.created_at.slice(0, 10)}`);
+    expect(custom.run.performed_at).toBe('2026-12-07T00:00:00.000Z');
+    expect(custom.run.title).toBe('정량 실험 · Western 2026-12-07');
     expect(custom.data.loading).toEqual(override);
     expect(custom.data.samples[0].concUgPerUl).toBeCloseTo(2.5);
     expect(loadingPlan(custom.data.samples[0].concUgPerUl, custom.data.loading)).toMatchObject({
@@ -257,6 +334,81 @@ describe('Western API', () => {
     expect(imported.data.record.r07).toContain('농도 미정');
     expect((await app.request(`/api/western/${v.run.id}`, { method: 'DELETE' })).status).toBe(200);
     expect((await app.request(`/api/western/${v.run.id}`)).status).toBe(404);
+  });
+  it('한국 오전 8시 30분, 긴 원본 제목과 선택한 시료를 저장·표시·내보낸다', async () => {
+    const localClock = new Date('2026-12-06T23:30:00.000Z');
+    vi.spyOn(localClock, 'getTimezoneOffset').mockReturnValue(-540);
+    const performedAt = westernLocalCalendarDate(localClock);
+    expect(performedAt).toBe('2026-12-07');
+    // The suffix would otherwise split the surrogate pair at the title limit.
+    const assayTitle = '정'.repeat(178) + '\u{10400}' + '량'.repeat(20);
+    const samples = Array.from({ length: 32 }, (_, i) => ({
+      name: `시료 ${i + 1} · ${'표'.repeat(185)}`, dilution: 1, cultureId: null,
+      reps: [{ abs: null, excluded: false }],
+    }));
+    const d: BradfordData = {
+      wavelengthNm: 595, fit: 'linear', subtractBlank: false, notes: '',
+      standards: [{ conc: 0, reps: [{ abs: null, excluded: false }] }], samples,
+    };
+    const created = '2026-12-01T00:00:00.000Z';
+    db.prepare('INSERT INTO bradford_assays(id,title,performed_at,data,created_at,updated_at) VALUES(?,?,?,?,?,?)')
+      .run('western-long-source', assayTitle, created, JSON.stringify(d), created, created);
+    const id = 'western-long-source';
+    const sampleIndexes = Array.from({ length: 28 }, (_, i) => 30 - i);
+    const response = await app.request('/api/western', json('POST', { fromBradford: { id, sampleIndexes }, performedAt }));
+    expect(response.status).toBe(201);
+    const { run } = (await response.json()) as WesternRunView;
+    const title = '정'.repeat(178) + ' · Western 2026-12-07';
+    expect(run).toMatchObject({ title, performed_at: '2026-12-07T00:00:00.000Z' });
+
+    const saved = (await (await app.request(`/api/western/${run.id}`)).json()) as WesternRunView;
+    expect(saved.data.samples.map((sample) => sample.source?.sampleIndex)).toEqual(sampleIndexes);
+    expect(saved.data.samples[0].source?.assayTitle).toBe(assayTitle);
+    expect(saved.data.lanes).toHaveLength(10);
+    expect(westernLaneMap(saved.data).unassigned.map((sample) => sample.source?.sampleIndex)).toEqual(sampleIndexes.slice(6));
+    const list = (await (await app.request('/api/western')).json()) as WesternRunView['run'][];
+    expect(list.find((item) => item.id === run.id)).toMatchObject({ title, performed_at: '2026-12-07T00:00:00.000Z' });
+    const markdown = westernMarkdown(saved);
+    expect(markdown).toContain(`# ${title}\n\n실험일: 2026-12-07`);
+    expect(markdown).toContain('## 레인 배치 (10웰)');
+    expect(markdown).toContain('### 미배치 시료 (22개)');
+    expect(markdown).toContain(`- ${samples[3].name}`);
+    expect(markdown).not.toContain('## 웰 수를 초과한 기존 기록');
+
+    const tooMany = await app.request('/api/western', json('POST', {
+      title: '보내기 실패', performedAt, fromBradford: { id, sampleIndexes: samples.map((_, i) => i) },
+    }));
+    expect(tooMany.status).toBe(400);
+    const afterRejected = (await (await app.request('/api/western')).json()) as WesternRunView['run'][];
+    expect(afterRejected.some((item) => item.title === '보내기 실패')).toBe(false);
+  });
+  it('기존 초과 레인은 읽기와 관련 없는 저장에서 보존하고, 새 초과 레인은 거부한다', async () => {
+    const timestamp = '2024-02-29T00:00:00.000Z';
+    const legacy = createWesternData();
+    legacy.samples.push({ id: 'old', name: '보존된 시료', concUgPerUl: null, source: null });
+    legacy.lanes.push('보존된 레이블', '보존된 시료');
+    legacy.laneSampleIds.push(null, 'old');
+    db.prepare('INSERT INTO western_runs(id,title,performed_at,status,data,created_at,updated_at) VALUES(?,?,?,\'planned\',?,?,?)')
+      .run('legacy-oversize', '기존 기록', timestamp, JSON.stringify(legacy), timestamp, timestamp);
+    const get = () => app.request('/api/western/legacy-oversize');
+    const opened = (await (await get()).json()) as WesternRunView;
+    expect(opened.run.updated_at).toBe(timestamp);
+    const map = westernLaneMap(opened.data);
+    expect(map.visible).toEqual(legacy.lanes.slice(0, 10));
+    expect(map.overflow).toEqual(['보존된 레이블', '보존된 시료']);
+    expect(map.unassigned.map((s) => s.id)).toEqual(['old']);
+    const saved = await app.request('/api/western/legacy-oversize', json('PUT', { data: { ...opened.data, notes: '보관' } }));
+    expect(saved.status).toBe(200);
+    const stored = (await (await get()).json()) as WesternRunView;
+    expect(stored.data.laneSampleIds[11]).toBe('old');
+    expect(stored.data.lanes).toEqual(legacy.lanes);
+    expect(westernMarkdown(stored)).toContain('11. 보존된 레이블\n12. 보존된 시료');
+
+    const response = await app.request('/api/western', json('POST', {}));
+    const fresh = (await response.json()) as WesternRunView;
+    const update = await app.request(`/api/western/${fresh.run.id}`, json('PUT', { data: legacy }));
+    expect(update.status).toBe(400);
+    expect(((await (await app.request(`/api/western/${fresh.run.id}`)).json()) as WesternRunView).data.lanes).toEqual(fresh.data.lanes);
   });
   it.each([
     { proteinUg: 0, finalUl: 20, sampleBufferX: 5 },

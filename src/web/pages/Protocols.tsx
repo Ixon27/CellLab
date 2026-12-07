@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'wouter';
 import { useSearch } from 'wouter/use-browser-location';
 import { BookOpen, FileUp, Plus, Search } from 'lucide-react';
@@ -6,7 +6,6 @@ import type { ProtocolProvenance } from '../../shared/protocol';
 import { api } from '../api';
 import { btnCls, Dialog, Field, inputCls, primaryBtnCls } from '../components/Dialog';
 import { ProtocolDocumentEditor } from '../components/ProtocolDocumentEditor';
-import { useToast } from '../components/Toast';
 import { PageHeader } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
 import { requestEditTransition, usePendingEdit } from '../state/edit-transition';
@@ -45,12 +44,12 @@ export function Protocols() {
   const [kind, setKind] = useState('other');
   const [body, setBody] = useState('');
   const [pendingImport, setPendingImport] = useState<{ file: File; category: string } | null>(null);
+  const [createError, setCreateError] = useState('');
   const [importError, setImportError] = useState('');
   const sendingFile = useRef(false);
   const [busy, setBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [, navigate] = useLocation();
-  const toast = useToast();
 
   const detailHref = (id: string) => protocolLibraryHref(`/protocols/${encodeURIComponent(id)}`, { query, category: filter });
   const updateFilters = (nextQuery: string, nextCategory: string) =>
@@ -59,10 +58,11 @@ export function Protocols() {
   async function create(open: boolean) {
     if (busy) return false;
     if (!title.trim()) {
-      toast('제목을 입력하세요', { tone: 'error' });
+      setCreateError('제목을 입력하세요.');
       return false;
     }
     setBusy(true);
+    setCreateError('');
     try {
       const doc = await api<ProtocolDocument>('/api/protocols', { method: 'POST', json: { title, category: kind, bodyMd: body } });
       setCreating(false);
@@ -70,7 +70,7 @@ export function Protocols() {
       if (open) navigate(detailHref(doc.id));
       return true;
     } catch (e) {
-      toast(e instanceof Error ? e.message : '프로토콜을 만들지 못했습니다', { tone: 'error' });
+      setCreateError(e instanceof Error ? e.message : '프로토콜을 만들지 못했습니다.');
       return false;
     } finally {
       setBusy(false);
@@ -126,6 +126,7 @@ export function Protocols() {
             className={primaryBtnCls}
             disabled={busy}
             onClick={() => requestEditTransition(() => {
+              setCreateError('');
               setTitle('');
               setKind(filter || 'other');
               setInitialKind(filter || 'other');
@@ -181,7 +182,7 @@ export function Protocols() {
             다시 시도
           </button>
         </div>
-      ) : loading ? (
+      ) : loading && !library ? (
         <p className="text-fg-muted">불러오는 중…</p>
       ) : !library?.length ? (
         <div role="status" className="rounded-xl border border-dashed border-line p-10 text-center text-sm text-fg-muted">
@@ -189,7 +190,7 @@ export function Protocols() {
           <p className="mt-1">새 프로토콜을 만들거나 문서 파일을 가져오세요.</p>
         </div>
       ) : search ? (
-        <ProtocolSearch query={search} category={filter} detailHref={detailHref} />
+        <ProtocolSearch query={search} category={filter} library={library} detailHref={detailHref} />
       ) : (
         <ProtocolResults items={filter ? library.filter(item => item.category === filter) : library} detailHref={detailHref} />
       )}
@@ -223,7 +224,7 @@ export function Protocols() {
             <>
               <button className={btnCls} disabled={busy} onClick={close}>취소</button>
               <button className={primaryBtnCls} disabled={busy || !title.trim()} onClick={() => void create(true)}>
-                {busy ? '만드는 중…' : '만들기'}
+                {busy ? '만드는 중…' : createError ? '다시 만들기' : '만들기'}
               </button>
             </>
           )}
@@ -249,21 +250,29 @@ export function Protocols() {
               <ProtocolDocumentEditor value={body} onChange={setBody} />
             </section>
           </fieldset>
+          {createError && <p role="alert" className="mt-3 text-sm text-danger">{createError}</p>}
         </Dialog>
       )}
     </div>
   );
 }
 
-function ProtocolSearch({ query, category, detailHref }: { query: string; category: string; detailHref(id: string): string }) {
+function ProtocolSearch({ query, category, library, detailHref }: { query: string; category: string; library: ProtocolSummary[]; detailHref(id: string): string }) {
   const { data, error, loading, reload } = useApiResource<ProtocolSummary[]>(protocolLibraryHref('/api/protocols', { query, category }));
-  if (error) return <div role="alert" className="text-danger">{error}{' '}<button className={btnCls} onClick={reload}>다시 시도</button></div>;
-  if (loading) return <p role="status" className="text-fg-muted">검색하는 중…</p>;
-  return <ProtocolResults items={data ?? []} detailHref={detailHref} />;
+  const previous = useRef<ProtocolSummary[] | null>(null);
+  useLayoutEffect(() => {
+    if (data !== null) previous.current = data;
+  }, [data]);
+  const items = data ?? previous.current ?? (category ? library.filter(item => item.category === category) : library);
+  return <>
+    {error && <div role="alert" className="mb-2 text-danger">검색 결과를 갱신하지 못했습니다. {error}{' '}
+      <button className={btnCls} onClick={reload}>다시 시도</button></div>}
+    <ProtocolResults items={items} detailHref={detailHref} pendingLabel={loading ? '검색 중 · 이전 목록' : error ? '이전 목록' : undefined} />
+  </>;
 }
 
-function ProtocolResults({ items, detailHref }: { items: ProtocolSummary[]; detailHref(id: string): string }) {
-  if (!items.length) return (
+function ProtocolResults({ items, detailHref, pendingLabel }: { items: ProtocolSummary[]; detailHref(id: string): string; pendingLabel?: string }) {
+  if (!items.length && !pendingLabel) return (
     <div role="status" className="rounded-xl border border-dashed border-line p-10 text-center text-sm text-fg-muted">
       <p className="font-medium text-fg">검색 조건에 맞는 프로토콜이 없습니다</p>
       <p className="mt-1">다른 검색어를 입력하거나 필터를 지워 보세요.</p>
@@ -271,7 +280,7 @@ function ProtocolResults({ items, detailHref }: { items: ProtocolSummary[]; deta
   );
   return (
     <section aria-label="공유 프로토콜 목록">
-      <p role="status" className="mb-2 text-xs text-fg-muted">프로토콜 {items.length}개</p>
+      <p role="status" className="mb-2 text-xs text-fg-muted">{pendingLabel ? `${pendingLabel} ${items.length}개` : `프로토콜 ${items.length}개`}</p>
       <ul className="grid gap-3 md:grid-cols-2">
         {items.map(item => (
           <li key={item.id} className="min-w-0">

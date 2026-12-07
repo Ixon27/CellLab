@@ -1,16 +1,16 @@
 import * as Plot from '@observablehq/plot';
 import { ArrowDown, Info } from 'lucide-react';
-import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { formatCount } from '../../shared/cell-count';
 import type { CultureDto, LogDto, LotDto } from '../../shared/cell-line';
 import type { CultureVesselUse } from '../../shared/lab-products';
 import { FEED_MODE_LABELS, LEFTOVER_LABELS, PLATE_STATUS_LABELS, RESERVED_EXTRA_KEYS, type PlateStatus } from '../../shared/culture-operations';
-import { splitConditionSnapshot } from '../../shared/culture-plan';
+import { recordNoteDisplay } from './JournalNote';
 import { countText } from '../components/CellCounterFields';
 import { VesselUsePicker } from '../components/VesselUsePicker';
 import { PhotoStrip } from './operations/ObservationForm';
 import { LotRecoveryPanel } from './operations/LotRecoveryPanel';
-import { isoFromInput, localInput, optionalNumber } from './operations/common';
+import { FormError, isoFromInput, localInput, optionalNumber } from './operations/common';
 import { ProtocolRunView } from './ProtocolRun';
 import { api } from '../api';
 import { Dialog, Field, inputCls, primaryBtnCls, smallBtnCls, smallDangerBtnCls, solidDangerBtnCls } from '../components/Dialog';
@@ -40,10 +40,15 @@ const END_RECORD: Record<Exclude<CultureDto['status'], 'active'>, string> = {
   contaminated: '오염',
 };
 
-function SelectionDetails({ title, children, keepMounted = false }: { title: string; children: () => ReactNode; keepMounted?: boolean }) {
+function SelectionDetails({ title, children, keepMounted = false, detailsRef }: {
+  title: string;
+  children: () => ReactNode;
+  keepMounted?: boolean;
+  detailsRef?: Ref<HTMLDetailsElement>;
+}) {
   const [showContent, setShowContent] = useState(false);
   return (
-    <details className="cell-info-details" onToggle={event => {
+    <details ref={detailsRef} className="cell-info-details" onToggle={event => {
       if (event.currentTarget.open || !keepMounted) setShowContent(event.currentTarget.open);
     }}>
       <summary>{title}</summary>
@@ -136,17 +141,22 @@ export function NodeDrawer({
   const [saved, setSaved] = useState<{ previous: LotDto | CultureDto; fields: DrawerFields } | null>(null);
   const [invalidVessel, setInvalidVessel] = useState<{ previous: CultureVesselUse | null } | null>(null);
   const [vesselRevision, setVesselRevision] = useState(0);
+  const details = useRef<HTMLDetailsElement>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   // A background reload can update untouched fields without replacing what the user typed.
   const stored = useMemo(() => saved?.previous === node ? saved.fields : drawerFields(node), [node, saved]);
   const fields = { ...stored, ...draft };
   const changed = (key: keyof DrawerFields) => !sameField(fields[key], stored[key]);
   const dirty = invalidVessel !== null || (Object.keys(draft) as (keyof DrawerFields)[]).some(changed);
-  const setField = <K extends keyof DrawerFields>(key: K, value: DrawerFields[K]) => setDraft((old) => {
-    const next = { ...old };
-    if (sameField(value, stored[key])) delete next[key];
-    else next[key] = value;
-    return next;
-  });
+  const setField = <K extends keyof DrawerFields>(key: K, value: DrawerFields[K]) => {
+    setSaveError(null);
+    setDraft((old) => {
+      const next = { ...old };
+      if (sameField(value, stored[key])) delete next[key];
+      else next[key] = value;
+      return next;
+    });
+  };
   const [busy, setBusy] = useState(false);
   const pendingSave = useRef<Promise<boolean> | null>(null);
   const [dialog, setDialog] = useState<'thaw' | 'delete' | 'plates' | null>(null);
@@ -202,11 +212,13 @@ export function NodeDrawer({
         const updated = await api<LotDto | CultureDto>(`/api/${lot ? 'lots' : 'cultures'}/${node.id}`, { method: 'PUT', json });
         setSaved({ previous: node, fields: drawerFields(updated) });
         setDraft({});
+        setSaveError(null);
         onChanged();
         toast('저장했습니다');
         return true;
       } catch (e) {
-        toast((e as Error).message, { tone: 'error' });
+        setSaveError(`정보를 저장하지 못했습니다: ${(e as Error).message}`);
+        if (details.current) details.current.open = true;
         return false;
       }
     };
@@ -222,6 +234,7 @@ export function NodeDrawer({
     save,
     discard: () => {
       setDraft({});
+      setSaveError(null);
       if (invalidVessel || changed('vesselUse')) {
         setInvalidVessel(null);
         setVesselRevision((revision) => revision + 1);
@@ -340,7 +353,7 @@ export function NodeDrawer({
             </button>
           )}
           <button type="button" className={active ? smallBtnCls : primaryBtnCls} aria-expanded={historyOpen} aria-controls={`${id}-history`} onClick={() => setHistoryOpen(!historyOpen)}>
-            {active ? '기록 보기' : '기존 기록 보기'}
+            {historyOpen ? '접기' : active ? '기록 보기' : '기존 기록 보기'}
           </button>
         </div>
       )}
@@ -382,7 +395,8 @@ export function NodeDrawer({
           </p>
         </div>
       )}
-      <SelectionDetails keepMounted title="정보 수정 · 배양 조건 연결">{() => <fieldset disabled={busy} className="min-w-0">
+      <SelectionDetails keepMounted detailsRef={details} title="정보 수정 · 배양 조건 연결">{() => <>
+        <fieldset disabled={busy} className="min-w-0">
         <Field label="라벨">
           <input name="selection-label" className={inputCls} value={fields.label} onChange={(e) => setField('label', e.target.value)} />
         </Field>
@@ -430,6 +444,7 @@ export function NodeDrawer({
                   setInvalidVessel(null);
                   setField('vesselUse', value);
                 } else {
+                  setSaveError(null);
                   setInvalidVessel((current) => current ?? { previous: fields.vesselUse });
                 }
               }}
@@ -459,18 +474,25 @@ export function NodeDrawer({
         <Field label="메모">
           <textarea className={inputCls} value={fields.notes} onChange={(e) => setField('notes', e.target.value)} />
         </Field>
+        </fieldset>
+        <FormError>{saveError}</FormError>
         <div className="cell-info-actions">
-          <button type="button" className={primaryBtnCls} disabled={!dirty || busy} onClick={() => void save()}>
-            정보 저장
+          <button
+            type="button"
+            className={`${primaryBtnCls} aria-disabled:opacity-50`}
+            aria-disabled={!dirty || busy}
+            onClick={() => { if (dirty && !busy) void save(); }}
+          >
+            {busy ? '저장 중…' : saveError ? '다시 시도' : '정보 저장'}
           </button>
-          <button type="button" className={smallDangerBtnCls} onClick={() => requestEditTransition(() => {
+          <button type="button" className={smallDangerBtnCls} disabled={busy} onClick={() => requestEditTransition(() => {
             if (lot) void removeLot();
             else setDialog('delete');
           })}>
             {lot ? (lot.origin === 'frozen' ? '동결 취소 · stock 삭제' : 'stock 삭제') : culture?.parentLotId ? '해동 취소 · 배양 삭제' : '배양 삭제'}
           </button>
         </div>
-      </fieldset>}</SelectionDetails>
+      </>}</SelectionDetails>
       {lot && <LotRecoveryPanel key={lot.id} lot={lot} onSaved={onChanged} />}
       {culture && culture.plates.length > 1 && (
         <section className="cell-sel-plates" aria-label="plate 상태">
@@ -678,7 +700,7 @@ function Metric({ label, value, unit }: { label: string; value: string | null; u
 
 /** A record keeps its memo above its measurements and supplemental details. */
 function RecordCard({ log: l, ws, onChanged }: { log: LogDto; ws: LineageWorkspace; onChanged(): void }) {
-  const { text: note, snapshot } = splitConditionSnapshot(l.note);
+  const { text: note, snapshot, snapshotLabel } = recordNoteDisplay(l);
   const p = l.passage;
   const title = recordTitle(l);
   const extras = Object.entries(l.extra).filter(([key]) => !RESERVED_EXTRA_KEYS.includes(key));
@@ -758,7 +780,7 @@ function RecordCard({ log: l, ws, onChanged }: { log: LogDto; ws: LineageWorkspa
       )}
       {snapshot && (
         <details className="cell-rec-fold">
-          <summary>사용 조건 스냅샷</summary>
+          <summary>{snapshotLabel ?? '사용 조건 스냅샷'}</summary>
           <p>{snapshot}</p>
         </details>
       )}

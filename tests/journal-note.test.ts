@@ -69,6 +69,31 @@ describe('날짜별 기록 수행자 / 메모', () => {
     expect(page.querySelector('details p')?.textContent).toBe(snapshot);
   });
 
+  it('marks legacy automatic feed snapshots on nonspecific records without changing the memo or snapshot', () => {
+    const snapshot = `${CONDITION_SNAPSHOT_HEADING}\n조건 세트: 보존한 조건\n이름의 둘째 줄 (profile12345)\n조건 수정 시각: ${at}\n작업: 관찰·배지 교체\n등록 지침: 이전 기록에 첨부된 지침\n${CONDITION_SNAPSHOT_HEADING}\n인용된 제목`;
+    const label = '이전 버전이 자동 첨부한 조건 · 배지 교체 기록 아님';
+    const memo = `기록자가 적은 메모\n${CONDITION_SNAPSHOT_HEADING}\n기록자 본문`;
+    for (const type of ['note', 'treatment', 'mycoplasma'] as const) {
+      const page = readout({ type, note: `${memo}\n\n${snapshot}` });
+      expect(page.querySelector('.cell-log-note-text')?.textContent).toBe(memo);
+      expect(page.querySelector('summary')?.textContent).toBe(`기록 상세 · ${label}`);
+      expect(page.querySelector('details p')?.textContent).toBe(snapshot);
+    }
+    const snapshotOnly = readout({ type: 'note', note: snapshot });
+    expect(snapshotOnly.querySelector('.cell-log-note-text')).toBeNull();
+    expect(snapshotOnly.querySelector('details p')?.textContent).toBe(snapshot);
+
+    const unrelated = snapshot.replace('작업: 관찰·배지 교체', '작업: 해동');
+    const userNote = readout({ type: 'note', note: unrelated });
+    expect(userNote.querySelector('details')).toBeNull();
+    expect(userNote.querySelector('.cell-log-note-text')?.textContent).toBe(unrelated);
+    for (const fields of [{ type: 'observation' }, { type: 'medium_change' }, { type: 'note', operation: 'end' }] satisfies Partial<LogDto>[]) {
+      const realRecord = readout({ ...fields, note: snapshot });
+      expect(realRecord.querySelector('summary')?.textContent).toBe('기록 상세');
+      expect(realRecord.querySelector('details p')?.textContent).toContain('등록 지침: 이전 기록에 첨부된 지침');
+    }
+  });
+
   it('needs no disclosure for notes-only, metadata-only, or truly empty records', () => {
     for (const [fields, text] of [
       [{ note: '메모만' }, '메모만'],

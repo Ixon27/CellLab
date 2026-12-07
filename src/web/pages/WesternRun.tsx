@@ -2,21 +2,31 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link } from 'wouter';
 import { nanoid } from 'nanoid';
-import { ArrowLeft, ChevronRight, Info, Plus, Trash2, TriangleAlert, Unlink2 } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Info, Plus, RotateCcw, Trash2, TriangleAlert, Unlink2 } from 'lucide-react';
 import {
+  WESTERN_EMPTY_LANE,
+  WESTERN_MAX_ANTIBODIES,
+  WESTERN_MAX_SAMPLES,
   WESTERN_UNKNOWN_BRADFORD_CONCENTRATION,
+  WESTERN_WELLS,
   antibodyMix,
+  canResizeWesternLanes,
   eclMix,
   gelRecipe,
   hasManualWesternLanes,
   loadingPlan,
+  removeWesternRow,
   renameWesternSample,
+  resizeWesternLanes,
+  restoreWesternRow,
   setDefaultWesternLanes,
   westernAutoRecord,
+  westernDefaultLaneCapacity,
   westernImportedConcentration,
+  westernLaneMap,
   westernMarkdown,
 } from '../../shared/western';
-import type { GelRow, WesternData, WesternRunView } from '../../shared/western';
+import type { GelRow, RemovedWesternRow, WesternData, WesternRunView } from '../../shared/western';
 import {
   ACRYLAMIDE_RANGES,
   LOADING_PRESETS,
@@ -28,7 +38,7 @@ import {
 } from '../../shared/western-defaults';
 import type { BradfordData, BradfordResult } from '../../shared/bradford';
 import { api } from '../api';
-import { btnCls, Dialog, Field, iconBtnCls, inputCls, primaryBtnCls, smallBtnCls, smallGhostBtnCls, smallIconBtnCls } from '../components/Dialog';
+import { btnCls, Dialog, Field, iconBtnCls, inputCls, primaryBtnCls, smallBtnCls, smallGhostBtnCls, smallIconBtnCls, solidDangerBtnCls } from '../components/Dialog';
 import { DraftNumber } from '../components/DraftNumber';
 import { flagLabels } from '../components/bradford-workspace';
 import { OptionCombobox } from '../components/OptionCombobox';
@@ -82,6 +92,19 @@ function RecipeTable({ rows }: { rows: GelRow[] }) {
     </div>
   );
 }
+
+interface WesternRemovalUndo {
+  name: string;
+  removed: RemovedWesternRow;
+  laneVersions?: number[];
+}
+
+function recordLaneChanges(versions: number[], before: WesternData, after: WesternData, replaced: boolean) {
+  before.lanes.forEach((label, i) => {
+    if (replaced || label !== after.lanes[i] || before.laneSampleIds[i] !== after.laneSampleIds[i])
+      versions[i] = (versions[i] ?? 0) + 1;
+  });
+}
 const positiveNumber = (n: number | null) => n !== null && n > 0 ? undefined : '0보다 큰 값을 입력하세요.';
 const bufferNumber = (n: number | null) => n !== null && n > 1 ? undefined : '1보다 큰 값을 입력하세요.';
 const concentrationLabel = (n: number | null) => n === null ? '농도 미정' : `${Number(n.toPrecision(6))} µg/µL`;
@@ -92,7 +115,7 @@ function laneOptions(samples: WesternData['samples']) {
   const options = new Map<string, WesternData['samples'][number]>();
   samples.forEach((sample, i) => {
     const label = sample.name.trim();
-    if (label && label !== 'Ladder' && label !== '(빈 칸)' && counts.get(sample.name) === 1) {
+    if (label && label !== 'Ladder' && label !== WESTERN_EMPTY_LANE && counts.get(sample.name) === 1) {
       options.set(sample.name, sample);
     } else {
       let option = `${sample.name.slice(0, 150) || '이름 없는 시료'} · 시료 ${i + 1}`;
@@ -109,12 +132,18 @@ export function WesternRun({ id }: { id: string }) {
     [saveError, setSaveError] = useState(''),
     [protocols, setProtocols] = useState<Protocol[]>([]),
     [importOpen, setImportOpen] = useState(false),
-    [replaceLanes, setReplaceLanes] = useState<{ wells: number } | null>(null),
+    [replaceLanes, setReplaceLanes] = useState<number | null>(null),
+    [blockedWells, setBlockedWells] = useState<number | null>(null),
+    [removal, setRemoval] = useState<{ kind: '시료' | '항체'; id: string; name: string } | null>(null),
+    [undoHistory, setUndoHistory] = useState<WesternRemovalUndo[]>([]),
     [memos, setMemos] = useState<string[]>([]);
   const revision = useRef(0),
     saved = useRef(0),
     latest = useRef<WesternRunView | null>(null),
+    persisted = useRef<WesternRunView | null>(null),
     inFlight = useRef<Promise<boolean> | null>(null),
+    rowOrder = useRef<Partial<Record<RemovedWesternRow['kind'], Map<string, number>>>>({}),
+    laneVersions = useRef<number[]>([]),
     debounce = useRef<number>();
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState('');
@@ -125,6 +154,7 @@ export function WesternRun({ id }: { id: string }) {
   useEffect(() => {
     if (!initial) return;
     latest.current = initial;
+    persisted.current = initial;
     setView(initial);
   }, [initial]);
   useEffect(() => {
@@ -142,7 +172,7 @@ export function WesternRun({ id }: { id: string }) {
         const snapshot = latest.current!;
         setSaveState('saving');
         try {
-          await api(`/api/western/${id}`, {
+          persisted.current = await api<WesternRunView>(`/api/western/${id}`, {
             method: 'PUT',
             json: {
               title: snapshot.run.title,
@@ -192,12 +222,58 @@ export function WesternRun({ id }: { id: string }) {
   function data(fn: (d: WesternData) => void) {
     change((v) => fn(v.data));
   }
-  function resetLanePlacement(wells: number) {
+  function editLanes(fn: (d: WesternData) => void, replaced = false) {
+    const before = latest.current?.data;
+    if (!before) return;
+    data((after) => {
+      fn(after);
+      recordLaneChanges(laneVersions.current, before, after, replaced);
+    });
+  }
+  function requestDefaultPlacement(wells: number) {
     const current = latest.current?.data;
     if (!current) return;
-    if (hasManualWesternLanes(current)) setReplaceLanes({ wells });
-    else if (current.wells !== wells || current.samples.some((s) => !current.laneSampleIds.includes(s.id)))
-      data((x) => setDefaultWesternLanes(x, wells));
+    setBlockedWells(null);
+    const manual = hasManualWesternLanes(current);
+    if (!manual && current.wells === wells && current.samples.every((s) => current.laneSampleIds.includes(s.id))) return;
+    if (manual || current.samples.length > westernDefaultLaneCapacity(wells)) setReplaceLanes(wells);
+    else editLanes((x) => setDefaultWesternLanes(x, wells), true);
+  }
+  function setLaneWells(wells: number) {
+    const current = latest.current?.data;
+    if (!current) return;
+    setBlockedWells(null);
+    if (!hasManualWesternLanes(current)) {
+      requestDefaultPlacement(wells);
+    } else if (canResizeWesternLanes(current, wells)) {
+      editLanes((x) => resizeWesternLanes(x, wells));
+    } else {
+      setBlockedWells(wells);
+    }
+  }
+  function confirmRemoval() {
+    if (!removal) return;
+    data((x) => {
+      const kind = removal.kind === '시료' ? 'sample' : 'antibody';
+      const order = (rowOrder.current[kind] ??= new Map());
+      const removed = removeWesternRow(x, kind, removal.id, order);
+      if (!removed) return;
+      const entry = { name: removal.name, removed, laneVersions: removed.kind === 'sample' ? laneVersions.current.slice() : undefined };
+      setUndoHistory((list) => [...list, entry]);
+    });
+    setRemoval(null);
+  }
+  function undoRemoval(entry: WesternRemovalUndo) {
+    if (importLock.current) return;
+    data((x) => {
+      const order = rowOrder.current[entry.removed.kind]!;
+      const skipped = restoreWesternRow(x, entry.removed, order, (i) => laneVersions.current[i] === entry.laneVersions?.[i]);
+      if (skipped) toast('시료를 복원했습니다. 삭제 후에 변경된 레인은 그대로 유지했습니다.');
+    });
+    setUndoHistory((list) => list.filter((item) => item !== entry));
+  }
+  async function copyRun() {
+    if (await saveNow() && persisted.current) copy(westernMarkdown(persisted.current));
   }
   async function importBradford(assayId: string, indexes: number[]) {
     if (importLock.current) return;
@@ -213,7 +289,9 @@ export function WesternRun({ id }: { id: string }) {
         method: 'POST',
         json: { id: assayId, sampleIndexes: indexes },
       });
+      recordLaneChanges(laneVersions.current, latest.current!.data, next.data, false);
       latest.current = next;
+      persisted.current = next;
       setView(next);
       setImportOpen(false);
       toast(`${indexes.length}개 시료를 가져왔습니다.`);
@@ -226,10 +304,11 @@ export function WesternRun({ id }: { id: string }) {
   }
   if (error) return <LoadError message={error} onRetry={reload} />;
   if (!view) return <p className="p-6 text-fg-muted">실험을 불러오는 중…</p>;
-  const d = view.data,
-    auto = westernAutoRecord(d),
-    ecl = eclMix(d.membranes),
-    minimum = d.loading.proteinUg / (d.loading.finalUl - d.loading.finalUl / d.loading.sampleBufferX);
+  const d = view.data;
+  const layout = westernLaneMap(d);
+  const auto = westernAutoRecord(d, layout);
+  const ecl = eclMix(d.membranes);
+  const minimum = d.loading.proteinUg / (d.loading.finalUl - d.loading.finalUl / d.loading.sampleBufferX);
   const separating = gelRecipe({
     kind: 'separating',
     pct: d.gel.separatingPct,
@@ -243,17 +322,20 @@ export function WesternRun({ id }: { id: string }) {
     batches: d.gel.batches,
     temedMultiplier: d.gel.temedMultiplier,
   });
-  const laneKinds = d.lanes.map((lane, i) => {
+  const { visible: lanes, overflow, unassigned } = layout;
+  const manualLanes = hasManualWesternLanes(d);
+  const laneKinds = lanes.map((lane, i) => {
     if (d.laneSampleIds[i]) return 'sample';
     const label = lane.trim();
-    return !label || label === '(빈 칸)' ? 'empty' : label === 'Ladder' ? 'ladder' : 'sample';
+    return !label || label === WESTERN_EMPTY_LANE ? 'empty' : label === 'Ladder' ? 'ladder' : 'sample';
   });
   const choices = laneOptions(d.samples);
-  const placed = laneKinds.filter((kind) => kind === 'sample').length;
+  const placed = d.samples.length - unassigned.length;
   const plans = d.samples.map((s) => loadingPlan(s.concUgPerUl, d.loading));
   const primaryCount = d.antibodies.filter((a) => a.kind === 'primary').length;
   const stepsDone = WESTERN_STEPS.filter((s) => d.steps[s.id].done).length;
-  const placedIds = new Set(d.laneSampleIds);
+  const missingLanes = Math.max(0, d.wells - d.lanes.length);
+  const resetOverflow = replaceLanes === null ? 0 : Math.max(0, d.samples.length - westernDefaultLaneCapacity(replaceLanes));
   const bufferMaster = (d.samples.length * d.loading.finalUl) / d.loading.sampleBufferX;
   const steps: WorkflowStep[] = [
     { id: 'wr-gel', title: '겔 조성', done: d.steps['1-5'].done, summary: `${d.gel.separatingPct}% · ${d.gel.separatingScale} mL` },
@@ -266,8 +348,8 @@ export function WesternRun({ id }: { id: string }) {
     {
       id: 'wr-lanes',
       title: '레인 배치',
-      done: d.samples.length > 0 && d.samples.every((s) => placedIds.has(s.id)),
-      summary: `${d.wells}웰 · 시료 ${placed}`,
+      done: d.samples.length > 0 && !unassigned.length && !overflow.length && !missingLanes,
+      summary: `${d.wells}웰 · 시료 ${placed}개${unassigned.length ? ` · 미배치 ${unassigned.length}개` : ''}`,
     },
     {
       id: 'wr-antibodies',
@@ -294,6 +376,7 @@ export function WesternRun({ id }: { id: string }) {
         <input
           aria-label="실험 제목"
           className="workbench-title"
+          maxLength={200}
           value={view.run.title}
           onChange={(e) =>
             change((v) => {
@@ -330,7 +413,7 @@ export function WesternRun({ id }: { id: string }) {
               });
           }}
         />
-        <button className={btnCls} onClick={() => copy(westernMarkdown(view))}>
+        <button className={btnCls} disabled={importing} onClick={() => void copyRun()}>
           마크다운 복사
         </button>
       </header>
@@ -459,7 +542,7 @@ export function WesternRun({ id }: { id: string }) {
         title="시료·로딩"
         actions={
           <>
-            <button className={btnCls} disabled={d.samples.length >= 30} onClick={() => {
+            <button className={btnCls} disabled={d.samples.length >= WESTERN_MAX_SAMPLES} onClick={() => {
               setImportError('');
               setImportOpen(true);
             }}>
@@ -467,7 +550,7 @@ export function WesternRun({ id }: { id: string }) {
             </button>
             <button
               className={btnCls}
-              disabled={d.samples.length >= 30}
+              disabled={d.samples.length >= WESTERN_MAX_SAMPLES}
               onClick={() =>
                 data((x) => {
                   x.samples.push({ id: nanoid(12), name: `시료 ${x.samples.length + 1}`, concUgPerUl: null, source: null });
@@ -577,17 +660,11 @@ export function WesternRun({ id }: { id: string }) {
                       </td>
                       <td>
                         <button
+                          type="button"
                           className={smallIconBtnCls}
-                          aria-label={`${s.name} 삭제`}
+                          aria-label={`${s.name || `시료 ${i + 1}`} 삭제`}
                           title="시료 삭제"
-                          onClick={() =>
-                            data((x) => {
-                              x.samples.splice(i, 1);
-                              x.laneSampleIds.forEach((sampleId, lane) => {
-                                if (sampleId === s.id) x.laneSampleIds[lane] = null;
-                              });
-                            })
-                          }
+                          onClick={() => setRemoval({ kind: '시료', id: s.id, name: s.name || `시료 ${i + 1}` })}
                         >
                           <Trash2 size={13} aria-hidden />
                         </button>
@@ -622,31 +699,43 @@ export function WesternRun({ id }: { id: string }) {
                 aria-label="웰 수"
                 className={`${inputCls} w-20`}
                 value={d.wells}
-                onChange={(e) => resetLanePlacement(Number(e.target.value))}
+                onChange={(e) => setLaneWells(Number(e.target.value))}
               >
-                {[10, 12, 15].map((n) => (
+                {WESTERN_WELLS.map((n) => (
                   <option key={n}>{n}</option>
                 ))}
               </select>
             </label>
             <button
               className={btnCls}
-              onClick={() => resetLanePlacement(d.wells)}
+              onClick={() => requestDefaultPlacement(d.wells)}
             >
               기본 배치로 초기화
             </button>
           </>
         }
       >
+        {blockedWells !== null && (
+          <p className="wr-note mb-3" role="alert">
+            <TriangleAlert size={13} aria-hidden />
+            {blockedWells}웰로 줄이면 범위를 벗어나는 레인 기록이 있습니다. 해당 레인을 비우거나 기존 웰 수를 유지하세요.
+          </p>
+        )}
+        {missingLanes > 0 && (
+          <p className="wr-note mb-3">
+            <Info size={13} aria-hidden />
+            기존 기록에는 {d.lanes.length}개 레인만 저장되어 있습니다. 나머지 {missingLanes}개는 빈 칸으로 표시합니다.
+          </p>
+        )}
         <div className="wr-gel-scroll">
-          <div className="wr-gel" style={{ '--wells': d.lanes.length } as CSSProperties} role="group" aria-label="겔 레인 배치">
-            {d.lanes.map((lane, i) => (
+          <div className="wr-gel" style={{ '--wells': d.wells } as CSSProperties} role="group" aria-label="겔 레인 배치">
+            {lanes.map((lane, i) => (
               <div key={i} className="wr-lane" data-kind={laneKinds[i]}>
                 <span className="wr-lane-n">{i + 1}</span>
                 {d.laneSampleIds[i] && (
                   <button type="button" className="wr-lane-unlink"
                     aria-label={`레인 ${i + 1} 시료 연결 해제`} title="연결만 해제하고 레이블 유지"
-                    onClick={() => data((x) => { x.laneSampleIds[i] = null; x.lanesEdited = true; })}>
+                    onClick={() => editLanes((x) => { x.laneSampleIds[i] = null; x.lanesEdited = true; })}>
                     <Unlink2 size={12} aria-hidden />
                   </button>
                 )}
@@ -661,11 +750,13 @@ export function WesternRun({ id }: { id: string }) {
                   onChange={(e) => {
                     const label = e.target.value;
                     const sample = choices.get(label);
-                    data((x) => {
+                    editLanes((x) => {
+                      resizeWesternLanes(x, x.wells);
                       x.lanes[i] = sample?.name ?? label;
                       x.laneSampleIds[i] = sample?.id ?? null;
                       x.lanesEdited = true;
                     });
+                    setBlockedWells(null);
                   }}
                 />
               </div>
@@ -673,13 +764,32 @@ export function WesternRun({ id }: { id: string }) {
           </div>
         </div>
         <p className="wr-legend">
-          <span>시료 {placed}</span>
+          <span>연결된 시료 {placed}개</span>
           <span>Ladder {laneKinds.filter((kind) => kind === 'ladder').length}</span>
           <span>빈 칸 {laneKinds.filter((kind) => kind === 'empty').length}</span>
           <span>시료명이나 레이블을 입력하거나 목록에서 고릅니다. 연결을 해제하면 레이블은 그대로 남습니다.</span>
         </p>
+        {overflow.length > 0 && (
+          <div className="wr-notes">
+            <p className="wr-note">
+              <TriangleAlert size={13} aria-hidden />
+              웰 수를 초과한 기존 기록: 저장된 {d.lanes.length}개 레인 중 {d.wells}웰 밖의 기록은 아래에 그대로 표시합니다.
+            </p>
+            <ul className="text-[12px] text-fg-muted" aria-label="웰 수를 초과한 기존 레인">
+              {overflow.map((label, i) => <li key={i} className="break-words">레인 {d.wells + i + 1}: {label || WESTERN_EMPTY_LANE}</li>)}
+            </ul>
+          </div>
+        )}
+        {unassigned.length > 0 && (
+          <div className="wr-notes">
+            <p className="wr-note"><TriangleAlert size={13} aria-hidden />미배치 시료 {unassigned.length}개. 선택한 웰에 연결되지 않았으며 시료 기록은 그대로 남습니다.</p>
+            <ul className="text-[12px] text-fg-muted" aria-label="미배치 시료">
+              {unassigned.map((sample) => <li key={sample.id} className="break-words">{sample.name || '(이름 없는 시료)'}</li>)}
+            </ul>
+          </div>
+        )}
         <datalist id={`lane-options-${id}`}>
-          <option value="(빈 칸)" />
+          <option value={WESTERN_EMPTY_LANE} />
           <option value="Ladder" />
           {[...choices.keys()].map((label) => <option key={label} value={label} />)}
         </datalist>
@@ -692,7 +802,7 @@ export function WesternRun({ id }: { id: string }) {
         actions={
           <button
             className={btnCls}
-            disabled={d.antibodies.length >= 20}
+            disabled={d.antibodies.length >= WESTERN_MAX_ANTIBODIES}
             onClick={() =>
               data((x) => {
                 x.antibodies.push({
@@ -811,14 +921,11 @@ export function WesternRun({ id }: { id: string }) {
                 </Fld>
               ))}
               <button
+                type="button"
                 className={`${smallIconBtnCls} wr-ab-del`}
                 aria-label={`항체 ${i + 1} 삭제`}
                 title="항체 삭제"
-                onClick={() =>
-                  data((x) => {
-                    x.antibodies.splice(i, 1);
-                  })
-                }
+                onClick={() => setRemoval({ kind: '항체', id: a.id, name: a.target || a.product || `항체 ${i + 1}` })}
               >
                 <Trash2 size={13} aria-hidden />
               </button>
@@ -1006,26 +1113,71 @@ export function WesternRun({ id }: { id: string }) {
           />
         </div>
       </section>
-      {replaceLanes && (
-        <Dialog title="수동 레인 배치 바꾸기" onClose={() => setReplaceLanes(null)}
+      {undoHistory.length > 0 && (
+        <aside aria-label="삭제한 행" className="fixed bottom-4 right-4 z-40 w-[340px] max-w-[90vw] rounded-xl border border-line bg-raised p-3 shadow-pop">
+          <h2 className="text-[13px] font-semibold">삭제한 행</h2>
+          <p className="mb-2 text-[12px] text-fg-muted">이 화면을 나가기 전까지 되돌릴 수 있습니다.</p>
+          <ul className="max-h-32 overflow-y-auto">
+            {undoHistory.map((entry) => {
+              const sample = entry.removed.kind === 'sample';
+              const kind = sample ? '시료' : '항체';
+              const full = sample ? d.samples.length >= WESTERN_MAX_SAMPLES : d.antibodies.length >= WESTERN_MAX_ANTIBODIES;
+              return (
+                <li key={entry.removed.row.id} className="flex items-center justify-between gap-2 border-t border-line py-1.5">
+                  <span className="min-w-0 text-[12px]">
+                    <span className="block truncate" title={`${kind} · ${entry.name}`}>{kind} · {entry.name}</span>
+                    {full && <span className="block text-fg-muted">{kind} 수가 한도에 도달했습니다.</span>}
+                  </span>
+                  <button type="button" className={smallBtnCls} disabled={full || importing} onClick={() => undoRemoval(entry)}>
+                    <RotateCcw size={13} aria-hidden /> 삭제 되돌리기
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </aside>
+      )}
+      {removal && (
+        <Dialog title={`${removal.kind} 삭제`} onClose={() => setRemoval(null)}
           footer={(close) => (
             <>
-              <button className={btnCls} onClick={close}>취소</button>
-              <button className={primaryBtnCls} onClick={() => {
-                data((x) => setDefaultWesternLanes(x, replaceLanes.wells));
-                close();
+              <button type="button" className={btnCls} onClick={close}>취소</button>
+              <button type="button" className={solidDangerBtnCls} onClick={confirmRemoval}>
+                <Trash2 size={14} aria-hidden /> 삭제
+              </button>
+            </>
+          )}>
+          <p className="break-words">“{removal.name}” {removal.kind} 기록을 삭제할까요? 이 화면에서 삭제를 되돌릴 수 있습니다.</p>
+          {removal.kind === '시료' && (
+            <p className="mt-1 text-sm text-fg-muted">이 시료와 연결된 레인은 빈 칸으로 바뀝니다. 그 밖의 레인과 직접 입력한 레이블은 그대로 유지됩니다.</p>
+          )}
+        </Dialog>
+      )}
+      {replaceLanes !== null && (
+        <Dialog title="기본 레인 배치 확인" onClose={() => setReplaceLanes(null)}
+          footer={(close) => (
+            <>
+              <button type="button" className={btnCls} onClick={close}>취소</button>
+              <button type="button" className={primaryBtnCls} onClick={() => {
+                editLanes((x) => setDefaultWesternLanes(x, replaceLanes), true);
+                setReplaceLanes(null);
               }}>기본 배치 적용</button>
             </>
           )}>
-          <p>{d.wells === replaceLanes.wells ? '기본 배치로 초기화하면' : `웰 수를 ${replaceLanes.wells}개로 바꾸면`} 직접 배치한 레인과 레이블이 기본 배치로 바뀝니다.</p>
+          <p>{replaceLanes}웰의 기본 배치를 적용할까요?</p>
+          {manualLanes && <p className="mt-1 text-sm text-fg-muted">직접 편집한 레인 배치와 웰 수를 초과한 기존 레이블이 기본 배치로 대체됩니다.</p>}
+          {resetOverflow > 0 && (
+            <p className="wr-note mt-3" role="alert"><TriangleAlert size={13} aria-hidden />기본 배치에는 시료 {westernDefaultLaneCapacity(replaceLanes)}개가 들어갑니다. 남은 {resetOverflow}개는 삭제되지 않고 미배치 상태로 남습니다.</p>
+          )}
         </Dialog>
       )}
       {importOpen && (
         <BradfordImport
           busy={importing}
           importError={importError}
-          available={30 - d.samples.length}
-          keepPlacement={hasManualWesternLanes(d)}
+          sampleCount={d.samples.length}
+          wells={d.wells}
+          keepPlacement={manualLanes}
           onClose={() => {
             if (!importing) setImportOpen(false);
           }}
@@ -1035,12 +1187,13 @@ export function WesternRun({ id }: { id: string }) {
     </div>
   );
 }
-function BradfordImport({ onClose, onImport, busy, importError, available, keepPlacement }: {
+function BradfordImport({ onClose, onImport, busy, importError, sampleCount, wells, keepPlacement }: {
   onClose(): void;
   onImport(id: string, indexes: number[]): void;
   busy: boolean;
   importError: string;
-  available: number;
+  sampleCount: number;
+  wells: number;
   keepPlacement: boolean;
 }) {
   const { data: assays, error: listError, loading: loadingList } = useApiResource<{ id: string; title: string }[]>('/api/bradford');
@@ -1048,7 +1201,9 @@ function BradfordImport({ onClose, onImport, busy, importError, available, keepP
   const [assay, setAssay] = useState<{ data: BradfordData; result: BradfordResult } | null>(null);
   const [assayError, setAssayError] = useState('');
   const [selected, setSelected] = useState<number[]>([]);
+  const available = WESTERN_MAX_SAMPLES - sampleCount;
   const overLimit = selected.length > available;
+  const willNotPlace = keepPlacement ? selected.length : Math.min(selected.length, Math.max(0, sampleCount + selected.length - westernDefaultLaneCapacity(wells)));
   const loadingAssay = !!id && !assay && !assayError;
   useEffect(() => {
     if (!id) return;
@@ -1087,7 +1242,7 @@ function BradfordImport({ onClose, onImport, busy, importError, available, keepP
       </Field>
       {(listError || assayError || importError) && <p role="alert" className="mt-3 text-danger">{listError || assayError || importError}</p>}
       {!loadingList && assays?.length === 0 && <p className="wr-note mt-3">저장된 Bradford 실험이 없습니다.</p>}
-      {keepPlacement && <p className="wr-note mt-3"><Info size={13} aria-hidden /> 직접 편집한 레인 배치는 그대로 유지됩니다.</p>}
+      {keepPlacement && <p className="wr-note mt-3"><Info size={13} aria-hidden /> 기존 레인 배치는 그대로 유지됩니다.</p>}
       {loadingAssay && id && <p role="status" className="wr-note mt-3">시료를 불러오는 중…</p>}
       {assay && !loadingAssay && (
         <div className="mt-3 space-y-3">
@@ -1115,6 +1270,11 @@ function BradfordImport({ onClose, onImport, busy, importError, available, keepP
             {assay.data.samples.length === 0 && <p className="wr-note">이 실험에 시료가 없습니다.</p>}
           </div>
           {overLimit && <p role="alert" className="text-danger">시료는 최대 {available}개까지 더 가져올 수 있습니다.</p>}
+          {!overLimit && willNotPlace > 0 && (
+            <p role="status" className="wr-note"><TriangleAlert size={13} aria-hidden />
+              {keepPlacement ? '기존 배치를 유지하므로' : `${wells}웰의 기본 배치에 들어가지 않아`} 선택한 시료 중 {willNotPlace}개는 미배치 상태로 가져옵니다. 선택한 시료 기록은 모두 남습니다.
+            </p>
+          )}
         </div>
       )}
     </Dialog>

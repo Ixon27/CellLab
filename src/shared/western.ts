@@ -116,16 +116,29 @@ export function eclMix(membranes: number) {
     tbst = ECL_PER_MEMBRANE.tbst * membranes;
   return { ecl1, ecl2, tbst, total: ecl1 + ecl2 + tbst };
 }
-export function defaultLanes(sampleNames: string[], wells = 10): string[] {
-  const lanes = ['(빈 칸)', 'Ladder', ...sampleNames, 'Ladder', '(빈 칸)'];
-  while (lanes.length < wells) lanes.push('(빈 칸)');
+export const WESTERN_WELLS = [10, 12, 15] as const;
+export const WESTERN_DEFAULT_WELLS = WESTERN_WELLS[0];
+export const WESTERN_MAX_SAMPLES = 30;
+export const WESTERN_MAX_ANTIBODIES = 20;
+export const WESTERN_EMPTY_LANE = '(빈 칸)';
+
+// The existing default layout includes two blank labels and two Ladder labels.
+export const westernDefaultLaneCapacity = (wells: number) => wells - 4;
+
+export function defaultLanes(sampleNames: string[], wells: number = WESTERN_DEFAULT_WELLS): string[] {
+  const lanes = Array<string>(wells).fill(WESTERN_EMPTY_LANE);
+  const placed = Math.min(sampleNames.length, westernDefaultLaneCapacity(wells));
+  lanes[1] = 'Ladder';
+  for (let i = 0; i < placed; i++) lanes[i + 2] = sampleNames[i];
+  lanes[placed + 2] = 'Ladder';
   return lanes;
 }
 
 export function setDefaultWesternLanes(data: WesternData, wells = data.wells) {
   data.wells = wells;
-  data.lanes = defaultLanes(data.samples.map((sample) => sample.name), wells);
-  data.laneSampleIds = data.lanes.map((_, i) => data.samples[i - 2]?.id ?? null);
+  const placed = data.samples.slice(0, westernDefaultLaneCapacity(wells));
+  data.lanes = defaultLanes(placed.map((sample) => sample.name), wells);
+  data.laneSampleIds = data.lanes.map((_, i) => placed[i - 2]?.id ?? null);
   data.lanesEdited = false;
 }
 
@@ -137,6 +150,87 @@ export function hasManualWesternLanes(data: WesternData): boolean {
   const expected = defaultLanes(samples.map((sample) => sample.name), data.wells);
   return data.lanes.length !== expected.length ||
     data.lanes.some((label, i) => label !== expected[i] || data.laneSampleIds[i] !== (samples[i - 2]?.id ?? null));
+}
+
+export function westernLaneMap(data: WesternData) {
+  const { lanes, laneSampleIds, wells } = data;
+  const visible = lanes.length === wells
+    ? lanes
+    : Array.from({ length: wells }, (_, i) => lanes[i] ?? WESTERN_EMPTY_LANE);
+  const overflow = lanes.length > wells ? lanes.slice(wells) : [];
+  const linked = new Set(overflow.length ? laneSampleIds.slice(0, wells) : laneSampleIds);
+  return { visible, overflow, unassigned: data.samples.filter((sample) => !linked.has(sample.id)) };
+}
+
+export function canResizeWesternLanes(data: WesternData, wells: number): boolean {
+  return wells >= data.wells || !data.lanes.some((label, i) =>
+    i >= wells && (data.laneSampleIds[i] !== null || (label.trim() !== '' && label.trim() !== WESTERN_EMPTY_LANE))
+  );
+}
+
+export function resizeWesternLanes(data: WesternData, wells: number) {
+  if (!canResizeWesternLanes(data, wells)) return;
+  if (wells < data.wells && data.lanes.length > wells) {
+    data.lanes.length = wells;
+    data.laneSampleIds.length = wells;
+  }
+  while (data.lanes.length < wells) {
+    data.lanes.push(WESTERN_EMPTY_LANE);
+    data.laneSampleIds.push(null);
+  }
+  data.wells = wells;
+}
+
+export type RemovedWesternRow = { position: number } & (
+  | { kind: 'sample'; row: WesternData['samples'][number]; lanes: { index: number; label: string }[] }
+  | { kind: 'antibody'; row: WesternData['antibodies'][number] }
+);
+
+export function removeWesternRow(data: WesternData, kind: RemovedWesternRow['kind'], id: string, order: Map<string, number>): RemovedWesternRow | undefined {
+  const rows = kind === 'sample' ? data.samples : data.antibodies;
+  const index = rows.findIndex((row) => row.id === id);
+  if (index === -1) return;
+  // New rows append; keeping the deleted rows' ordinals lets any of them be restored first.
+  for (const row of rows) if (!order.has(row.id)) order.set(row.id, order.size);
+  const position = order.get(id)!;
+  if (kind === 'antibody') {
+    const [row] = data.antibodies.splice(index, 1);
+    return { position, kind, row };
+  }
+  const [row] = data.samples.splice(index, 1);
+  const lanes: { index: number; label: string }[] = [];
+  data.laneSampleIds.forEach((sampleId, i) => {
+    if (sampleId !== id) return;
+    lanes.push({ index: i, label: data.lanes[i] });
+    data.laneSampleIds[i] = null;
+    data.lanes[i] = WESTERN_EMPTY_LANE;
+  });
+  return { position, kind, row, lanes };
+}
+
+export function restoreWesternRow(data: WesternData, removed: RemovedWesternRow, order: ReadonlyMap<string, number>, laneUnchanged: (i: number) => boolean): number {
+  const rows = removed.kind === 'sample' ? data.samples : data.antibodies;
+  const after = rows.findIndex((row) => (order.get(row.id) ?? Infinity) > removed.position);
+  const index = after === -1 ? rows.length : after;
+  if (removed.kind === 'antibody') {
+    data.antibodies.splice(index, 0, removed.row);
+    return 0;
+  }
+  data.samples.splice(index, 0, removed.row);
+  let skipped = 0;
+  for (const lane of removed.lanes) {
+    if (data.lanes[lane.index] !== WESTERN_EMPTY_LANE || data.laneSampleIds[lane.index] !== null || !laneUnchanged(lane.index)) {
+      skipped++;
+      continue;
+    }
+    data.lanes[lane.index] = lane.label;
+    data.laneSampleIds[lane.index] = removed.row.id;
+  }
+  return skipped;
+}
+
+export function westernLocalCalendarDate(now: Date): string {
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
 
 export function renameWesternSample(data: WesternData, index: number, name: string) {
@@ -165,9 +259,9 @@ export function createWesternData(): WesternData {
     gel: { separatingPct: 10, separatingScale: 10, stackingScale: 5, batches: 1, temedMultiplier: DEFAULT_TEMED_MULTIPLIER },
     loading: { ...DEFAULT_LOADING },
     samples: [],
-    wells: 10,
+    wells: WESTERN_DEFAULT_WELLS,
     lanes: defaultLanes([]),
-    laneSampleIds: Array(10).fill(null),
+    laneSampleIds: Array(WESTERN_DEFAULT_WELLS).fill(null),
     lanesEdited: false,
     membranes: 1,
     antibodies: [],
@@ -230,10 +324,10 @@ export function validateWesternData(raw: unknown): WesternData {
     throw new Error('겔 조건이 올바르지 않습니다');
   if (
     !Array.isArray(r.samples) ||
-    r.samples.length > 30 ||
+    r.samples.length > WESTERN_MAX_SAMPLES ||
     !Array.isArray(r.antibodies) ||
-    r.antibodies.length > 20 ||
-    ![10, 12, 15].includes(Number(r.wells))
+    r.antibodies.length > WESTERN_MAX_ANTIBODIES ||
+    !WESTERN_WELLS.some((wells) => r.wells === wells)
   )
     throw new Error('시료·항체·웰 개수를 확인하세요');
   if (!Array.isArray(r.lanes) || r.lanes.length > 34) throw new Error('레인 정보가 올바르지 않습니다');
@@ -284,13 +378,15 @@ export function validateWesternData(raw: unknown): WesternData {
         return [s.id, { done: v.done, doneAt: date(v.doneAt), note: text(v.note) }];
       }),
     ),
-    record: Object.fromEntries(WESTERN_RECORD_FIELDS.filter((f) => record[f.key] !== undefined).map((f) => [f.key, text(record[f.key])])),
+    record: Object.fromEntries(WESTERN_RECORD_FIELDS.filter((f) => record[f.key] !== undefined).map((f) => [
+      f.key, text(record[f.key], f.key === 'r07' || f.key === 'r08' ? 50_000 : 5000),
+    ])),
     notes: text(r.notes, 50000),
   };
   result.laneSampleIds = readLaneSampleIds(r.laneSampleIds, result.lanes, result.samples);
   return result;
 }
-export function westernAutoRecord(d: WesternData): Record<string, string> {
+export function westernAutoRecord(d: WesternData, { visible, overflow, unassigned } = westernLaneMap(d)): Record<string, string> {
   const antibody = (kind: 'primary' | 'secondary') =>
     d.antibodies
       .filter((a) => a.kind === kind)
@@ -307,7 +403,11 @@ export function westernAutoRecord(d: WesternData): Record<string, string> {
       })
       .join('\n'),
     r09: `${d.loading.proteinUg} µg / ${d.loading.finalUl} µL / ${d.loading.sampleBufferX}X sample buffer ${(d.loading.finalUl / d.loading.sampleBufferX).toFixed(1)} µL → 최종 1X`,
-    r12: d.lanes.map((s, i) => `${i + 1}: ${s}`).join(', '),
+    r12: [
+      visible.map((s, i) => `${i + 1}: ${s}`).join(', '),
+      overflow.length ? `선택한 ${d.wells}웰 밖에 보존된 기존 기록: ${overflow.map((s, i) => `${d.wells + i + 1}: ${s}`).join(', ')}` : '',
+      unassigned.length ? `미배치 시료: ${unassigned.map((s) => s.name || '(이름 없음)').join(', ')}` : '',
+    ].filter(Boolean).join('\n'),
     r17: antibody('primary'),
     r19: antibody('secondary'),
     r20: `용액 1 ${e.ecl1} µL + 용액 2 ${e.ecl2} µL + TBST ${e.tbst} µL / 총 ${e.total} µL`,
@@ -333,10 +433,12 @@ export function westernMarkdown({ run, data: d }: WesternRunView): string {
     batches: d.gel.batches,
     temedMultiplier: d.gel.temedMultiplier,
   });
-  const auto = westernAutoRecord(d);
+  const layout = westernLaneMap(d);
+  const auto = westernAutoRecord(d, layout);
+  const { visible, overflow, unassigned } = layout;
   return [
     `# ${run.title}`,
-    `실험일: ${run.performed_at}\n상태: ${{ planned: '계획', in_progress: '진행 중', done: '완료' }[run.status]}`,
+    `실험일: ${run.performed_at.slice(0, 10)}\n상태: ${{ planned: '계획', in_progress: '진행 중', done: '완료' }[run.status]}`,
     ...[sep, stack].map(
       (g, i) =>
         `## ${i ? 'Stacking' : 'Separating'} gel\n${table(
@@ -358,7 +460,12 @@ export function westernMarkdown({ run, data: d }: WesternRunView): string {
         ];
       }),
     )}`,
-    `## Lane map\n${d.lanes.map((s, i) => `${i + 1}. ${s}`).join('\n')}`,
+    `## 레인 배치 (${d.wells}웰)\n${visible.map((s, i) => `${i + 1}. ${s}`).join('\n')}`,
+    ...(d.lanes.length < d.wells ? [`기존 기록에는 ${d.lanes.length}개 레인만 저장되어 있습니다. 나머지는 빈 칸으로 표시합니다.`] : []),
+    ...(overflow.length ? [
+      `### 웰 수를 초과한 기존 기록\n저장된 ${d.lanes.length}개 레인 중 선택한 ${d.wells}웰 밖의 기록입니다.\n${overflow.map((s, i) => `${d.wells + i + 1}. ${s}`).join('\n')}`,
+    ] : []),
+    ...(unassigned.length ? [`### 미배치 시료 (${unassigned.length}개)\n${unassigned.map((s) => `- ${s.name || '(이름 없음)'}`).join('\n')}`] : []),
     `## 항체\n${table(
       ['종류', '표적', '제품', '희석비', '희석액', '총 µL', '시작', '종료'],
       d.antibodies.map((a) => [
