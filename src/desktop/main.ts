@@ -1,13 +1,15 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, session, shell, utilityProcess } from 'electron';
-import type { IpcMainInvokeEvent, MenuItemConstructorOptions, UtilityProcess } from 'electron';
+import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, MenuItemConstructorOptions, UtilityProcess } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultDataDir, resolveStoragePaths } from '../shared/storage';
-import { IPC, parseBridgeRequest } from './protocol';
+import { GLASS_PRELOAD_FLAG, IPC, parseBridgeRequest } from './protocol';
 import type { BackendMessage, BridgeRequest, BridgeResult, DesktopInfo } from './protocol';
+import { attachGlass, loadGlass } from './cellGlass';
+import type { GlassAddon, GlassWindow } from './cellGlass';
 
 const isMac = process.platform === 'darwin';
 // The data folder keeps its original `cell-lab` name, so a renamed app opens the same library.
@@ -36,6 +38,8 @@ const token = randomBytes(32).toString('hex');
 const storage = resolveStoragePaths({ userData });
 const info: DesktopInfo = { version: app.getVersion(), dataDir: storage.dbDir, filesDir: storage.files, logDir };
 let window: BrowserWindow | null = null;
+let glassAddon: GlassAddon | null = null;
+let glassWindow: GlassWindow | null = null;
 let backend: UtilityProcess | null = null;
 let backendOrigin = '';
 let quitting = false;
@@ -163,7 +167,7 @@ async function showWindow() {
     window.focus();
     return;
   }
-  const browser = new BrowserWindow({
+  const options: BrowserWindowConstructorOptions = {
     title: 'CellLab', width: 1440, height: 960, minWidth: 960, minHeight: 640,
     backgroundColor: themeBackground(), show: false,
     // macOS: the app's header is the title bar. Windows keeps its native frame and window buttons.
@@ -174,9 +178,24 @@ async function showWindow() {
       contextIsolation: true, sandbox: true, nodeIntegration: false,
       webSecurity: true, allowRunningInsecureContent: false, webviewTag: false,
     },
-  });
+  };
+  let browser = new BrowserWindow(glassAddon ? {
+    ...options, transparent: true, backgroundColor: '#00000000',
+    webPreferences: { ...options.webPreferences, additionalArguments: [GLASS_PRELOAD_FLAG] },
+  } : options);
+  const glass = glassAddon && attachGlass(browser, glassAddon, backendOrigin);
+  if (glassAddon && !glass) {
+    // Never show a transparent compositor without an opaque native backing.
+    browser.destroy();
+    browser = new BrowserWindow(options);
+  }
   window = browser;
-  browser.once('closed', () => { if (window === browser) window = null; });
+  glassWindow = glass;
+  browser.once('closed', () => {
+    if (window !== browser) return;
+    window = null;
+    glassWindow = null;
+  });
   browser.webContents.setWindowOpenHandler(({ url }) => { openExternal(url); return { action: 'deny' }; });
   browser.webContents.on('will-navigate', (event, url) => {
     if (!isAppUrl(url)) { event.preventDefault(); openExternal(url); }
@@ -293,6 +312,10 @@ if (!app.requestSingleInstanceLock()) {
     nativeTheme.themeSource = readThemeSource();
     if (startupError) throw startupError;
     log(`CellLab ${app.getVersion()} (${process.arch}) 시작`);
+    glassAddon = loadGlass(join(
+      app.isPackaged ? process.resourcesPath : dirname(fileURLToPath(import.meta.url)),
+      'cell-glass.node',
+    ), log);
     installMenu();
     ipcMain.handle(IPC.getInfo, event => { checkSender(event); return info; });
     ipcMain.handle(IPC.reveal, async (event, target: unknown) => {
@@ -309,8 +332,20 @@ if (!app.requestSingleInstanceLock()) {
       nativeTheme.themeSource = value;
       writeFileSync(themeFile, JSON.stringify({ theme: value }), { mode: 0o600 });
     });
+    if (glassAddon) {
+      ipcMain.handle(IPC.glassEpoch, (event, route: unknown) => {
+        checkSender(event);
+        return glassWindow?.getEpoch(route) ?? null;
+      });
+      ipcMain.handle(IPC.glassFrames, (event, route: unknown, epoch: unknown, frames: unknown) => {
+        checkSender(event);
+        return glassWindow?.update(route, epoch, frames) ?? false;
+      });
+    }
     nativeTheme.on('updated', () => {
-      if (window && !window.isDestroyed()) window.setBackgroundColor(themeBackground());
+      if (!window || window.isDestroyed()) return;
+      if (glassWindow) glassWindow.refreshAppearance();
+      else window.setBackgroundColor(themeBackground());
     });
     await startBackend();
     const appSession = session.fromPartition('cell-lab');

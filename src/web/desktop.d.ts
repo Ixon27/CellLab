@@ -1,4 +1,4 @@
-import type { DesktopInfo } from '../desktop/protocol';
+import type { DesktopInfo, GlassBridge } from '../desktop/protocol';
 
 export type { DesktopInfo } from '../desktop/protocol';
 
@@ -12,6 +12,7 @@ declare global {
       getTheme(): Promise<'system' | 'light' | 'dark'>;
       setTheme(pref: 'system' | 'light' | 'dark'): Promise<void>;
       onOpenSettings(handler: () => void): () => void;
+      nativeGlass?: GlassBridge;
     };
   }
 }

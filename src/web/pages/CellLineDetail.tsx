@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronLeft } from 'lucide-react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'wouter';
 import { useSearch } from 'wouter/use-browser-location';
 import type { CellLineDetailDto, CellLineDto } from '../../shared/cell-line';
@@ -8,6 +9,7 @@ import { Dialog, btnCls, dangerBtnCls, primaryBtnCls, solidDangerBtnCls, inputCl
 import { useToast } from '../components/Toast';
 import { LoadError } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
+import { useGlassRegion } from '../state/glass';
 import { requestEditTransition, usePendingEdit } from '../state/edit-transition';
 import { CellLineInfoForm } from '../cells/CellLineInfoForm';
 import { cellLinePayload, createCellLineDraft, hasCellLineChanges, type CellLineDraft } from '../cells/cell-line-draft';
@@ -36,7 +38,9 @@ function selectedTab(params: URLSearchParams): Tab {
   return tabs.find(([key]) => key === tab)?.[0] ?? 'lineage';
 }
 
-export function CellLineDetail({ id }: { id: string }) {
+export function CellLineDetail({ id, sectionDock }: { id: string; sectionDock: HTMLElement | null }) {
+  const sections = useGlassRegion('sections');
+  const page = useRef<HTMLDivElement>(null);
   const routeId = encodeURIComponent(id);
   const detailPath = `/cells/${routeId}`;
   const path = `/api/cell-lines/${routeId}`;
@@ -73,6 +77,11 @@ export function CellLineDetail({ id }: { id: string }) {
   const search = useSearch();
   const params = new URLSearchParams(search);
   const tab = selectedTab(params);
+  const lastTab = useRef(tab);
+  useLayoutEffect(() => {
+    if (lastTab.current !== tab) page.current?.closest('main')?.scrollTo({ top: 0, behavior: 'instant' });
+    lastTab.current = tab;
+  }, [tab]);
   useLayoutEffect(() => {
     if (tab === 'info') return;
     setDraft(null);
@@ -181,7 +190,7 @@ export function CellLineDetail({ id }: { id: string }) {
   }
   const plate = params.get('plate');
   return (
-    <div className="cell-detail-page">
+    <div ref={page} className="cell-detail-page">
       {backLink}
       <header className="cell-detail-header">
         <div>
@@ -223,18 +232,19 @@ export function CellLineDetail({ id }: { id: string }) {
       <div id="cell-culture-summary" hidden={!summaryOpen}>
         {summaryOpen && <CurrentCultureSummary detail={detail} />}
       </div>
-      <nav className="cell-detail-tabs" aria-label="세포주 보기">
-        {tabs.map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            aria-current={tab === key ? 'page' : undefined}
-            onClick={() => { if (tab !== key) requestEditTransition(() => selectTab(key)); }}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
+      {sectionDock && createPortal(
+        <nav ref={sections} className="cell-detail-tabs" aria-label="세포주 보기">
+          <span className="cell-section-name" title={detail.line.name}>{detail.line.name}</span>
+          <div className="cell-section-links">
+            {tabs.map(([key, label]) => (
+              <button key={key} type="button" aria-current={tab === key ? 'page' : undefined} aria-controls="cell-workspace"
+                onClick={() => { if (tab !== key) requestEditTransition(() => selectTab(key)); }}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </nav>, sectionDock,
+      )}
       {tab === 'info' && (
         <section
           aria-labelledby="cell-line-info-title"

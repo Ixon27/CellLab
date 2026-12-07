@@ -5,9 +5,45 @@ export interface DesktopInfo {
   logDir: string;
 }
 
+/** Top-left coordinates and a uniform corner radius in renderer CSS pixels. */
+export interface GlassRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+}
+
+export const GLASS_SLOTS = ['sidebar', 'toolbar', 'sections'] as const;
+export type GlassSlot = typeof GLASS_SLOTS[number];
+export type GlassFrames = Record<GlassSlot, GlassRect | null>;
+
+export interface GlassBridge {
+  getEpoch(route: string): Promise<number | null>;
+  /** True only when AppKit reports that at least one native shape is installed. */
+  setFrames(route: string, epoch: number, frames: GlassFrames | null): Promise<boolean>;
+  onInvalidated(handler: (epoch: number) => void): () => void;
+}
+
+export function isGlassPath(pathname: string): boolean {
+  return pathname === '/' || /^\/(?:catalog|lab-products|(?:cells|bradford|protocols|western)(?:\/[\w-]+)?)\/?$/i.test(pathname);
+}
+
+/** Query-only navigation can replace a slot; hash changes cannot change the app route. */
+export function glassRouteForUrl(value: string, origin: string): string | null {
+  const url = URL.parse(value);
+  return url && url.origin === origin && !url.username && !url.password && isGlassPath(url.pathname)
+    ? url.pathname + url.search : null;
+}
+
+export const GLASS_PRELOAD_FLAG = '--cell-lab-native-glass';
+
 export const IPC = {
   getInfo: 'cell-lab:get-info',
   getTheme: 'cell-lab:get-theme',
+  glassEpoch: 'cell-lab:glass-epoch',
+  glassFrames: 'cell-lab:glass-frames',
+  glassInvalidated: 'cell-lab:glass-invalidated',
   openSettings: 'cell-lab:open-settings',
   reveal: 'cell-lab:reveal',
   setTheme: 'cell-lab:set-theme',

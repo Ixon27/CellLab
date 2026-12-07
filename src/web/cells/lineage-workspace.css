@@ -1,28 +1,27 @@
 /* Type scale: 11 caption · 12 small · 13 body · 15 heading · 16 graph label · 20 display. */
-.ghost-shell .app-header {
-  height: 46px;
+.cell-shell .app-header {
+  min-height: 50px;
+  border-bottom: 1px solid var(--pr-line);
   padding: 0;
   gap: 0;
 }
-html[data-desktop='darwin'] .ghost-shell .app-header {
+html[data-desktop='darwin'] .cell-shell .app-header {
   padding-left: 0;
 }
 .cell-titlebar-tools {
-  width: 258px;
-  height: 46px;
+  width: var(--rail-width);
   flex: none;
   display: flex;
   align-items: center;
   gap: 1px;
   padding: 0 8px 0 14px;
-  border-right: 1px solid var(--pr-line);
-  background: var(--pr-sidebar);
+  min-width: 0;
 }
 html[data-desktop='darwin'] .cell-titlebar-tools {
   padding-left: 84px;
 }
 .cell-titlebar-main {
-  height: 46px;
+  min-height: 50px;
   min-width: 0;
   flex: 1;
   display: flex;
@@ -31,9 +30,14 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   padding: 0 14px;
 }
 .cell-shell-sidebar {
-  width: 258px;
+  grid-area: 1 / 1 / 3 / 2;
+  min-width: 0;
+  min-height: 0;
+  margin: 6px;
+  overflow: hidden;
+  border: 1px solid var(--pr-line);
+  border-radius: 16px;
   background: var(--pr-sidebar);
-  border-right: 1px solid var(--pr-line);
 }
 .cell-sidebar-nav {
   display: grid;
@@ -51,14 +55,9 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   color: var(--pr-fg-muted);
   font-size: 11px;
 }
-.ghost-shell[data-sidebar='collapsed'] .cell-shell-sidebar {
-  width: 56px;
-}
 /* The macOS traffic lights and both title-bar tools need more room than the rail. */
-.ghost-shell[data-sidebar='collapsed'] .cell-titlebar-tools {
+.cell-shell[data-sidebar='collapsed'] .cell-titlebar-tools {
   width: auto;
-  border-right: 0;
-  background: transparent;
 }
 .cell-shell-sidebar .workbench-eyebrow {
   font-size: 11px;
@@ -196,23 +195,59 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   color: var(--pr-warning);
 }
 .cell-detail-tabs {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--pr-line-strong);
+  border-radius: 19px;
+  background: var(--pr-surface);
+  vertical-align: middle;
+}
+.cell-section-name {
+  max-width: min(18ch, 20vw);
+  padding-inline: 10px 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pr-fg-muted);
+  font-size: 12px;
+  font-weight: 600;
+  border-inline-end: 1px solid var(--pr-line-strong);
+}
+.cell-section-links {
   display: flex;
-  gap: 18px;
-  border-bottom: 1px solid var(--pr-line);
+  min-width: 0;
+  gap: 2px;
+  padding-inline-start: 3px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--pr-fg-dim) transparent;
 }
 .cell-detail-tabs button {
-  flex-shrink: 0;
-  padding: 9px 1px;
-  border-bottom: 2px solid transparent;
+  flex: none;
+  min-height: 32px;
+  padding-inline: 10px;
+  border: 1px solid transparent;
+  border-radius: 15px;
   color: var(--pr-fg-muted);
   font-size: 13px;
+  white-space: nowrap;
 }
+.cell-detail-tabs button:hover { color: var(--pr-fg); background: var(--pr-hover); }
 .cell-detail-tabs button[aria-current='page'] {
   color: var(--pr-accent);
-  border-bottom-color: var(--pr-accent);
+  background: var(--pr-accent-soft);
+  border-color: color-mix(in srgb, var(--pr-accent) 35%, transparent);
   font-weight: 600;
+}
+@media (max-width: 52rem) {
+  .cell-section-name { display: none; }
+  .cell-section-links { padding-inline-start: 0; }
+}
+@media (pointer: coarse) {
+  .cell-detail-tabs button, .cell-app-tools > button, .cell-app-tools > div > button { min-height: 44px; }
 }
 .cell-workspace {
   display: grid;
@@ -1298,11 +1333,11 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   margin-top: 4px;
 }
 .cell-workspace :is(button, input, textarea, select, summary):focus-visible,
-.cell-lineage-graph :is(button, input):focus-visible,
-.cell-detail-tabs button:focus-visible {
+.cell-lineage-graph :is(button, input):focus-visible {
   outline: 2px solid var(--pr-accent);
   outline-offset: 2px;
 }
+.cell-detail-tabs button:focus-visible { outline: 2px solid var(--pr-focus); outline-offset: -2px; }
 .cell-ws-journal h3:focus-visible,
 .cell-selection .cell-sel-title:focus-visible {
   outline: 2px solid var(--pr-accent);

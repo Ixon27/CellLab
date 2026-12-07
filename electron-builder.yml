@@ -27,6 +27,9 @@ mac:
   identity: '-'
   hardenedRuntime: false
   notarize: false
+  extraResources:
+    - from: build-desktop/cell-glass.node
+      to: cell-glass.node
   target:
     - dmg
     - zip

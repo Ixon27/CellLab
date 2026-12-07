@@ -28,6 +28,7 @@ import { OnboardingDialog } from './components/OnboardingDialog';
 import { SettingsDialog } from './components/SettingsDialog';
 import { isMac, SETTINGS_SHORTCUT } from './labels';
 import { toggleTheme, useResolvedTheme } from './state/theme';
+import { GlassProvider, useGlassRegion } from './state/glass';
 import { cellHref, isCellLibrary, useCellSearch } from './state/cellLibraryNavigation';
 import { useApiResource } from './state/useApiResource';
 import { ToastProvider } from './components/Toast';
@@ -56,6 +57,7 @@ function ThemeToggle() {
 }
 
 function Header({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onToggleSidebar(): void }) {
+  const toolbar = useGlassRegion('toolbar');
   const sidebarAction = sidebarOpen ? '사이드바 접기' : '사이드바 펼치기';
   const [location] = useLocation();
   const search = useCellSearch();
@@ -76,8 +78,8 @@ function Header({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onTogg
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
-    <header className="app-header ghost-titlebar app-drag relative z-40 flex shrink-0 items-center">
-      <div className="cell-titlebar-tools ghost-titlebar-side">
+    <header className="app-header app-drag relative z-40 flex shrink-0 items-center">
+      <div className="cell-titlebar-tools">
         <button type="button" className={iconBtnCls} aria-label={sidebarAction} title={sidebarAction}
           aria-expanded={sidebarOpen} aria-controls="cell-sidebar" onClick={onToggleSidebar}>
           <PanelLeft size={16} aria-hidden />
@@ -93,23 +95,25 @@ function Header({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onTogg
           {sidebarOpen && <span>세포주 검색</span>}
         </Link>
       </div>
-      <div className="cell-titlebar-main ghost-titlebar-main">
+      <div className="cell-titlebar-main">
         <Link href="/" className="text-[12px] text-fg-muted">
           CellLab
         </Link>
         <ChevronRight size={12} className="text-fg-dim" aria-hidden />
         <span className="text-[12px]">{section}</span>
         <div className="flex-1" />
-        <AiPicker onOpenSettings={() => setSettingsOpen(true)} />
-        <ThemeToggle />
-        <button
-          className={iconBtnCls}
-          aria-label="설정"
-          title={window.cellLabDesktop ? `설정 (${SETTINGS_SHORTCUT})` : '설정'}
-          onClick={() => setSettingsOpen(true)}
-        >
-          <SettingsIcon size={16} />
-        </button>
+        <div ref={toolbar} role="group" aria-label="앱 도구" className="cell-app-tools no-drag">
+          <AiPicker onOpenSettings={() => setSettingsOpen(true)} />
+          <ThemeToggle />
+          <button
+            className={iconBtnCls}
+            aria-label="설정"
+            title={window.cellLabDesktop ? `설정 (${SETTINGS_SHORTCUT})` : '설정'}
+            onClick={() => setSettingsOpen(true)}
+          >
+            <SettingsIcon size={16} />
+          </button>
+        </div>
       </div>
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
     </header>
@@ -150,6 +154,7 @@ function SidebarLineCultures({ lineId, nodeId, q }: { lineId: string; nodeId: st
 }
 
 function Sidebar({ open }: { open: boolean }) {
+  const sidebar = useGlassRegion('sidebar');
   const [location] = useLocation();
   const search = useCellSearch();
   const selectedLine = location.match(/^\/cells\/([^/]+)\/?$/i)?.[1] ?? null;
@@ -186,7 +191,7 @@ function Sidebar({ open }: { open: boolean }) {
     );
   };
   return (
-    <aside id="cell-sidebar" className="workbench-sidebar cell-shell-sidebar flex shrink-0 flex-col" aria-label="실험실 탐색">
+    <aside ref={sidebar} id="cell-sidebar" className="workbench-sidebar cell-shell-sidebar flex shrink-0 flex-col" aria-label="실험실 탐색">
       <nav aria-label="주 메뉴" className="cell-sidebar-nav">
         {MAIN_NAV.map(navLink)}
       </nav>
@@ -256,6 +261,12 @@ function Sidebar({ open }: { open: boolean }) {
 }
 
 export function App() {
+  const [pathname] = useLocation();
+  return <GlassProvider pathname={pathname}><CellShell /></GlassProvider>;
+}
+
+function CellShell() {
+  const [sectionDock, setSectionDock] = useState<HTMLDivElement | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [setupError, setSetupError] = useState<string | null>(null);
@@ -276,7 +287,7 @@ export function App() {
     <ToastProvider>
       <EditTransitionGate />
       <WesternTimerHost />
-      <div className="ghost-shell flex h-full flex-col" data-sidebar={sidebarOpen ? 'expanded' : 'collapsed'}>
+      <div className="cell-shell flex h-full flex-col" data-sidebar={sidebarOpen ? 'expanded' : 'collapsed'}>
         <Header sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen((open) => !open)} />
         {setupError && (
           <div role="alert" className="border-b border-danger/30 bg-danger-soft px-4 py-2 text-[13px] text-danger">
@@ -286,9 +297,10 @@ export function App() {
             </button>
           </div>
         )}
-        <div className="flex min-h-0 flex-1">
+        <div className="cell-shell-body">
           <Sidebar open={sidebarOpen} />
-          <main className="min-h-0 min-w-0 flex-1 overflow-auto">
+          <div ref={setSectionDock} className="cell-section-dock" />
+          <main id="cell-workspace" className="cell-reading-pane min-h-0 min-w-0 overflow-auto">
             <Switch>
               <Route path="/lab-products">
                 <LabProducts />
@@ -299,7 +311,7 @@ export function App() {
               <Route path="/cells">
                 <CellLines />
               </Route>
-              <Route path="/cells/:id">{(params) => <CellLineDetail key={params.id} id={params.id} />}</Route>
+              <Route path="/cells/:id">{(params) => <CellLineDetail key={params.id} id={params.id} sectionDock={sectionDock} />}</Route>
               <Route path="/bradford">
                 <BradfordList />
               </Route>

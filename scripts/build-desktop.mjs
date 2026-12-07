@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildAppIcon } from './build-app-icon.mjs';
+import { buildCellGlass } from './build-cell-glass.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 if (!existsSync(join(root, 'dist/index.html'))) throw new Error('웹 빌드가 없습니다. 먼저 npm run build를 실행하세요.');
@@ -25,6 +26,7 @@ await Promise.all([
   build({ ...esm, entryPoints: ['src/desktop/backend.ts'], outfile: join(output, 'backend.mjs') }),
   build({ ...common, format: 'cjs', external: ['electron'], entryPoints: ['src/desktop/preload.ts'], outfile: join(output, 'preload.cjs') }),
 ]);
+buildCellGlass();
 await buildAppIcon();
 
 // Everything the backend needs is bundled, so the staged app ships no node_modules.
