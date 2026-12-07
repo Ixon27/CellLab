@@ -336,7 +336,7 @@ export interface UnresolvedRow {
   stages: PlanStage[];
 }
 const PASSAGE_FIELDS: { field: CultureFieldKey; label: string; unit?: string }[] = [
-  { field: 'subculture_confluency_pct', label: '계대 시점 confluency', unit: '%' },
+  { field: 'subculture_confluency_pct', label: '계대 시점 덮임률', unit: '%' },
   { field: 'dissociation_reagent', label: '계대 시약' },
   { field: 'split_ratio', label: '분주 비율' },
   { field: 'seeding_density', label: '접종 밀도' },

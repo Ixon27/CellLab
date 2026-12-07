@@ -293,7 +293,7 @@ export function OperationLogDialog({
       if (op === 'passage' || op === 'freeze') {
         const counted = counterResult(counter);
         Object.assign(body, {
-          confluencyPct: optionalNumber(confluency, 'Confluency'),
+          confluencyPct: optionalNumber(confluency, '덮임률'),
           cellsPerMl: counted?.liveCellsPerMl ?? null,
           viabilityPct: counted?.viabilityPct ?? null,
           totalCells: counted?.liveCells ?? optionalNumber(totalCells, '회수한 생세포 수'),
@@ -367,7 +367,7 @@ export function OperationLogDialog({
       {(op === 'passage' || op === 'freeze') && (
         <>
           <FieldRow>
-            <Field label={`${OPERATION_LABELS[op]} 직전 confluency (%)`}>
+            <Field label={`${OPERATION_LABELS[op]} 직전 덮임률 (%)`}>
               <input type="number" min="0" max="100" step="any" className={inputCls} value={confluency} onChange={(e) => setConfluency(e.target.value)} />
             </Field>
             <Field label="회수한 살아 있는 세포 수 (계수기 생세포 농도·현탁 부피가 있으면 그 값)">

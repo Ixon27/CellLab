@@ -300,7 +300,7 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
           </Field>
           <div className="grid grid-cols-2 gap-3">
             {Object.entries({
-              confluencyPct: 'Confluency (%)',
+              confluencyPct: '덮임률 (%)',
               cellsPerMl: '세포 농도 (cells/mL)',
               viabilityPct: '생존율 (%)',
               totalCells: '총 세포 수',

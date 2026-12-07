@@ -98,7 +98,7 @@ export function ObservationForm({
   const confluencyError = useMemo(() => {
     if (!confluency.trim()) return null;
     const n = Number(confluency);
-    return Number.isFinite(n) && n >= 0 && n <= 100 ? null : 'Confluency는 0–100% 범위입니다';
+    return Number.isFinite(n) && n >= 0 && n <= 100 ? null : '덮임률은 0–100% 범위입니다';
   }, [confluency]);
 
   function addFiles(files: FileList | null) {
@@ -208,7 +208,7 @@ export function ObservationForm({
         <input required type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} />
       </Field>
       <FieldRow>
-        <Field label="Confluency (%)" hint={confluencyError ?? undefined}>
+        <Field label="덮임률 (%)" hint={confluencyError ?? undefined}>
           <input
             className={inputCls}
             type="number"

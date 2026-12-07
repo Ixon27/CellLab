@@ -171,7 +171,7 @@ function passageRequest(draft: PassageDraft, d: PassageDerived) {
   }
   const { concentrationN } = d;
   return {
-    confluencyPct: optionalNumber(draft.confluency, 'Confluency'),
+    confluencyPct: optionalNumber(draft.confluency, '덮임률'),
     viabilityPct: d.viabilityPct,
     count: d.counted?.extras ?? (d.suspensionN ? { countSuspensionMl: d.suspensionN } : null),
     recoveredLiveCells: d.recoveredN,
@@ -485,7 +485,7 @@ function PassageDraftFields({
   }
   return (
     <>
-      <Field label="계대 직전 confluency (%)">
+      <Field label="계대 직전 덮임률 (%)">
         <input
           type="number"
           min="0"
@@ -713,7 +713,7 @@ export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, d
         method: 'POST',
         json: {
           at: isoFromInput(at),
-          confluencyPct: optionalNumber(confluency, 'Confluency'),
+          confluencyPct: optionalNumber(confluency, '덮임률'),
           dissociationReagent: reagent,
           viabilityPct,
           cellsPerMl: suspensionN,
@@ -770,7 +770,7 @@ export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, d
               placeholder="비우면 배양 조건의 계대 시약이 프로토콜에 들어갑니다"
             />
           </Field>
-          <Field label="동결 직전 confluency (%)">
+          <Field label="동결 직전 덮임률 (%)">
             <input type="number" min="0" max="100" step="any" className={inputCls} value={confluency} onChange={(e) => setConfluency(e.target.value)} />
           </Field>
         </FieldRow>

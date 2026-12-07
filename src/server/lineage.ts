@@ -394,7 +394,7 @@ export function logValues(b: LineageInput, o: LogOptions = {}) {
   return {
     at: eventTime(b.at),
     type,
-    confluency: optionalNumber(b.confluencyPct, 'Confluency', 100),
+    confluency: optionalNumber(b.confluencyPct, '덮임률', 100),
     cells: optionalNumber(b.cellsPerMl, '세포 농도'),
     viability: optionalNumber(b.viabilityPct, '생존율', 100),
     total: optionalNumber(b.totalCells, '총 세포 수'),

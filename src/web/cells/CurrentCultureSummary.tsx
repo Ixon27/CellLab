@@ -268,7 +268,7 @@ export function CurrentCultureSummary({ detail }: { detail: CellLineDetailDto })
                 </p>
               )}
             </Item>
-            <Item title="마지막 confluency">
+            <Item title="최근 덮임률">
               {r.confluency ? (
                 <div className="space-y-0.5 text-[13px]">
                   <p>

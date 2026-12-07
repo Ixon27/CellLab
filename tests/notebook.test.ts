@@ -79,7 +79,7 @@ describe('실험노트 내보내기', () => {
     expect(md).toContain('### 14:30 · TCMK-1-P5-T1 · P5 · 배지 교체');
     expect(md).toContain('### 10:00 · TCMK-1-P5-T1 · P5 · 관찰');
     expect(md).toContain('### 09:00 · TCMK-1-P5-T1 · P5 · 해동');
-    expect(md).toContain('Confluency 70%');
+    expect(md).toContain('덮임률 70%');
     expect(md).toContain('부분 교환 · DMEM + 10% FBS · 제거 2 mL / 추가 5 mL');
     expect(md).toContain('형태: 방추형');
     expect(md).toContain('상태 양호');
@@ -115,7 +115,7 @@ describe('실험노트 내보내기', () => {
     const headings = md.split('\n').filter((l) => l.startsWith('## '));
     expect(headings).toEqual(['## 2026-11-03 (화)', '## 2026-11-05 (목)', '## 2026-11-06 (금)']);
     expect(md).toContain('기간: 2026-11-03 ~ 2026-11-06');
-    expect(md).not.toContain('Confluency 70%');
+    expect(md).not.toContain('덮임률 70%');
   });
 
   it('기록이 없는 기간은 안내 문장을 보인다', async () => {
@@ -128,7 +128,7 @@ describe('실험노트 내보내기', () => {
     const md = await (await get(`?format=md&cultureId=${second.id}`)).text();
     expect(md).toContain('배양: TCMK-1-P5-T2');
     expect(md).toContain('두 번째 배양 관찰');
-    expect(md).not.toContain('Confluency 70%');
+    expect(md).not.toContain('덮임률 70%');
     expect(md).not.toContain('배양 종료');
     expect((await get('?cultureId=nope')).status).toBe(404);
   });

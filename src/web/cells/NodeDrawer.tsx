@@ -526,7 +526,7 @@ function trendOptions(points: { at: Date; value: number }[]): Plot.PlotOptions {
     };
   }
   return {
-    ariaLabel: '관찰일별 세포 피복률',
+    ariaLabel: '관찰일별 덮임률',
     height: 132,
     marginTop: 12,
     marginRight: 18,
@@ -539,14 +539,13 @@ function trendOptions(points: { at: Date; value: number }[]): Plot.PlotOptions {
         y: 'value',
         r: 3.5,
         fill: 'var(--pr-accent)',
-        title: (p) => `${formatRecordDate(p.at.toISOString())}\nConfluency ${p.value}%`,
+        title: (p) => `${formatRecordDate(p.at.toISOString())}\n덮임률 ${p.value}%`,
         tip: true,
       }),
     ],
   };
 }
 
-/** One observation reads as text; a chart needs at least two. */
 function ConfluencyTrend({ logs }: { logs: LogDto[] }) {
   const points = useMemo(() => {
     const observations: { at: Date; value: number }[] = [];
@@ -556,21 +555,12 @@ function ConfluencyTrend({ logs }: { logs: LogDto[] }) {
     return observations.sort((a, b) => +a.at - +b.at);
   }, [logs]);
   const options = useMemo(() => (points.length > 1 ? trendOptions(points) : null), [points]);
-  const latest = points.at(-1);
-  if (!latest) return null;
-  if (!options) {
-    const at = latest.at.toISOString();
-    return (
-      <p className="cell-history-coverage cell-history-observation" data-history-coverage="single">
-        세포 피복률 <strong>{latest.value}%</strong> · <time dateTime={at}>{formatRecordDate(at)}</time> 관찰
-      </p>
-    );
-  }
+  if (!options) return null;
   return (
-    <section className="cell-history-coverage" data-history-coverage="trend" aria-label="Confluency 변화">
+    <section className="cell-history-coverage" data-history-coverage="trend" aria-label="덮임률 변화">
       <div className="cell-sel-heading">
-        <h4>Confluency 변화</h4>
-        <span>최근 {latest.value}%</span>
+        <h4>덮임률 변화</h4>
+        <span>최근 {points[points.length - 1].value}%</span>
       </div>
       <PlotFrame options={options} />
       <p className="cell-sel-hint">관찰 당시 값 · {points.length}회 관찰</p>
@@ -601,18 +591,23 @@ function RecordCard({ log: l, ws, onChanged }: { log: LogDto; ws: LineageWorkspa
   const p = l.passage;
   const title = recordTitle(l);
   const extras = Object.entries(l.extra).filter(([key]) => !RESERVED_EXTRA_KEYS.includes(key));
+  const recordedAt = (
+    <time dateTime={l.at} title={new Date(l.at).toLocaleString('ko-KR')}>{formatRecordDate(l.at)}</time>
+  );
   return (
     <article className="cell-rec" data-kind={recordKind(l)}>
       <header className="cell-rec-head">
         <RecordBadge log={l} />
-        <time dateTime={l.at} title={new Date(l.at).toLocaleString('ko-KR')}>
-          {formatRecordDate(l.at)}
-        </time>
+        {l.confluencyPct === null && recordedAt}
         <RecordActions log={l} ws={ws} onChanged={onChanged} />
       </header>
       {note && <p className="cell-rec-note">{note}</p>}
+      {l.confluencyPct !== null && (
+        <p className="cell-rec-line cell-history-observation" data-history-coverage="reading">
+          덮임률 <strong>{l.confluencyPct}%</strong> · {recordedAt}
+        </p>
+      )}
       <dl className="cell-rec-metrics">
-        {l.confluencyPct !== null && <Metric label="Confluency" value={`${l.confluencyPct}%`} />}
         {l.cellsPerMl !== null && <Metric label="생세포 농도" value={formatCount(l.cellsPerMl)} unit="cells/mL" />}
         {l.viabilityPct !== null && <Metric label="생존율" value={`${l.viabilityPct}%`} />}
         {l.totalCells !== null && <Metric label="총 세포" value={formatCount(l.totalCells)} unit="개" />}

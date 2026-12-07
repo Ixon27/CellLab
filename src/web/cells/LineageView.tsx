@@ -5,7 +5,7 @@ import { FlaskConical, TestTube, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CellLineDetailDto, CellLineLogDto, LotDto } from '../../shared/cell-line';
 import type { LineageGraph, LineageNode } from '../../shared/lineage';
-import { PLATE_STATUS_LABELS, RECOVERY_LABELS, type PlateStatus } from '../../shared/culture-operations';
+import { PLATE_STATUS_LABELS, type PlateStatus } from '../../shared/culture-operations';
 import { inputCls, primaryBtnCls, smallBtnCls } from '../components/Dialog';
 import { LoadError } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
@@ -15,6 +15,7 @@ import { ReceiveCultureDialog, ReceiveLotDialog, ThawDialog } from './dialogs/Cu
 import { JournalNote } from './JournalNote';
 import { logLabels, OperationLogDialog, RecordActions, type LineageWorkspace } from './RecordActions';
 import { recordDateParts, RecordBadge } from './record-display';
+import { StockInventory } from './StockInventory';
 import './lineage-workspace.css';
 
 type StockNode = Node<{ work: LineageNode; status: string; detail: string | null; plates: number; expanded: boolean; onToggle(): void }, 'lineage'>;
@@ -95,7 +96,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
   const graph = graphData ?? emptyGraph;
   const logs = logsData ?? emptyLogs;
   const selected =
-    focusNodeId ?? cultures.find((c) => c.status === 'active')?.id ?? cultures[0]?.id ?? lots[0]?.id ?? null;
+    focusNodeId ?? cultures.find((c) => c.status === 'active')?.id ?? cultures[0]?.id ?? lots.find((l) => l.vialsRemaining !== 0)?.id ?? null;
   const lot = lots.find((l) => l.id === selected);
   const culture = cultures.find((c) => c.id === selected);
   const selectedPlate = focusNodeId && culture?.status === 'active' && focusPlateNo !== undefined
@@ -121,12 +122,25 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
   const [dialog, setDialog] = useState<'lot' | 'culture' | null>(null);
   const [editingOperation, setEditingOperation] = useState<string | null>(null);
   const [thaw, setThaw] = useState<LotDto | null>(null);
+  const focusedDepletedId = lot?.vialsRemaining === 0 ? focusNodeId : null;
+  const [depletedReselection, setDepletedReselection] = useState(0);
+  const inspector = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (selected && selectedPlate !== undefined) {
       setExpanded((old) => old.has(selected) ? old : new Set([...old, selected]));
     }
   }, [selected, selectedPlate]);
-  const selectNode = (id: string | null) => onSelectNode(id || null);
+  const selectNode = (id: string | null) => {
+    if (id && id === focusedDepletedId) setDepletedReselection((version) => version + 1);
+    onSelectNode(id || null);
+  };
+  const openStock = (id: string) => {
+    selectNode(id);
+    requestAnimationFrame(() => {
+      const heading = inspector.current?.querySelector<HTMLHeadingElement>('[data-selection-heading]');
+      if (heading?.dataset.selectionHeading === id) heading.focus();
+    });
+  };
   const visible = useMemo(() => graph.nodes.filter((n) => !hideEnded || n.kind === 'lot' || n.status === 'active'), [graph, hideEnded]);
   const multiPlate = useMemo(
     () => new Map(cultures.filter((c) => c.plates.length > 1).map((c) => [c.id, c.plates])),
@@ -310,7 +324,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             if (edge.data?.logId) setEditingOperation(edge.data.logId);
           }}
         />
-        <div className="cell-workspace-side nokey">
+        <div ref={inspector} className="cell-workspace-side nokey">
           {lot || culture ? (
             <NodeDrawer
               key={plateId ?? selected}
@@ -326,7 +340,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
           ) : (
             <section className="workbench-panel cell-selection">
               <h3>선택한 배양</h3>
-              {cultures.length || lots.length ? <p className="cell-help">계보 또는 기록표에서 대상을 선택하세요.</p> : (
+              {cultures.length || lots.length ? <p className="cell-help">계보, 기록표 또는 재고에서 대상을 선택하세요.</p> : (
                 <>
                   <p className="cell-help">아직 등록된 배양이나 바이알이 없습니다.</p>
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -422,7 +436,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
                 <tr>
                   <th>시각</th>
                   <th>배양 · P</th>
-                  <th className="is-num">Confluency</th>
+                  <th className="is-num">덮임률</th>
                   <th>기록</th>
                   <th>메모 · 수행자</th>
                   <th className="is-actions">작업</th>
@@ -476,74 +490,14 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
           )}
         </section>
       </div>
-      <section className="workbench-panel">
-        <div className="cell-panel-heading">
-          <h3>동결 · stock 재고</h3>
-          <span>
-            남은 {lots.reduce((sum, l) => sum + l.vialsRemaining, 0)} vial · stock {lots.length}개
-          </span>
-        </div>
-        <div className="cell-table-scroll" role="region" aria-label="동결 · stock 재고 표" tabIndex={0}>
-          <table className="cell-workspace-table cell-stock-table">
-            <thead>
-              <tr>
-                <th>라벨</th>
-                <th>P</th>
-                <th className="is-num">남은 / 최초</th>
-                <th>보관 위치</th>
-                <th>입고 / 동결일</th>
-                <th>회복 확인</th>
-                <th className="is-actions">작업</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lots.map((l) => (
-                <tr key={l.id} className={selected === l.id ? 'is-selected' : ''} onClick={() => selectNode(l.id)}>
-                  <td>
-                    <button className="cell-text-button cell-stock-label" onClick={() => selectNode(l.id)}>
-                      {l.label}
-                    </button>
-                  </td>
-                  <td>{l.passage == null ? <span className="is-empty">미정</span> : <span className="cell-chip">P{l.passage}</span>}</td>
-                  <td className="is-num">
-                    <strong className={l.vialsRemaining ? '' : 'is-empty'}>{l.vialsRemaining}</strong>
-                    <span className="is-empty"> / {l.vialsInitial}</span>
-                  </td>
-                  <td>{l.location ? l.location : <span className="is-empty">위치 미정</span>}</td>
-                  <td className="cell-log-date" title={new Date(l.eventAt).toLocaleDateString('ko-KR')}>
-                    <strong>{recordDateParts(l.eventAt).date}</strong>
-                  </td>
-                  <td>
-                    {l.recovery ? (
-                      <span className="cell-chip" data-tone={{ unverified: undefined, confirmed: 'success', poor: 'danger' }[l.recovery.status]}>
-                        {RECOVERY_LABELS[l.recovery.status]}
-                      </span>
-                    ) : (
-                      <span className="is-empty">미기록</span>
-                    )}
-                  </td>
-                  <td className="is-actions">
-                    <div className="cell-row-actions">
-                      <button
-                        className={smallBtnCls}
-                        disabled={!l.vialsRemaining}
-                        title={!l.vialsRemaining ? '남은 바이알이 없습니다' : '해동'}
-                        onClick={() => setThaw(l)}
-                      >
-                        해동
-                      </button>
-                      <button className={smallBtnCls} onClick={() => selectNode(l.id)}>
-                        정보 · 수정
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {!lots.length && <p className="cell-empty">동결 재고가 없습니다. stock을 입고하거나 활성 배양을 동결하세요.</p>}
-      </section>
+      <StockInventory
+        key={line.id}
+        lots={lots}
+        historySelection={focusedDepletedId ? `${focusedDepletedId}:${depletedReselection}` : null}
+        selectedId={selected}
+        onSelect={openStock}
+        onThaw={setThaw}
+      />
       {dialog === 'lot' && <ReceiveLotDialog {...dialogProps} />}
       {dialog === 'culture' && <ReceiveCultureDialog {...dialogProps} />}
       {operationLog?.operation && operationCulture && (

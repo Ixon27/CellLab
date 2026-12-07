@@ -101,7 +101,7 @@ interface Entry {
 function logBullets(log: LogDto, photoLines: string[]): string[] {
   const out: string[] = [];
   const measures = [
-    log.confluencyPct !== null && `Confluency ${num(log.confluencyPct)}%`,
+    log.confluencyPct !== null && `덮임률 ${num(log.confluencyPct)}%`,
     log.cellsPerMl !== null && `${formatCount(log.cellsPerMl)} cells/mL`,
     log.viabilityPct !== null && `생존율 ${num(log.viabilityPct)}%`,
     log.totalCells !== null && `총 ${formatCount(log.totalCells)}개`,

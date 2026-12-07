@@ -670,21 +670,82 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   color: var(--pr-fg);
   font-variant-numeric: tabular-nums;
 }
-.cell-stock-table .cell-log-date strong {
-  font-weight: 500;
-}
 .cell-log-date span {
   color: var(--pr-fg-muted);
 }
-.cell-stock-label {
+.cell-stock-table {
+  table-layout: fixed;
+  min-width: 18rem;
+}
+.cell-stock-table th {
+  white-space: normal;
+}
+.cell-stock-table th:first-child {
+  width: 42%;
+}
+.cell-stock-table th.is-num {
+  width: 27%;
+}
+.cell-stock-table td {
+  vertical-align: top;
   overflow-wrap: anywhere;
+}
+.cell-stock-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cell-stock-meta,
+.cell-stock-flags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--pr-fg-muted);
+}
+.cell-stock-secondary {
+  font-size: 11px;
+  color: var(--pr-fg-muted);
+}
+.cell-stock-quantity {
+  display: block;
+  font-size: 15px;
+}
+.cell-stock-initial {
+  display: block;
+  margin-top: 2px;
+}
+.cell-stock-thaw {
+  margin-top: 5px;
+}
+.cell-stock-exhausted {
+  border-top: 1px solid var(--pr-line);
+}
+.cell-stock-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 14px;
+  text-align: left;
   font-weight: 500;
 }
-.cell-stock-table :is(td:first-child, td:nth-child(4)) {
-  overflow-wrap: anywhere;
+.cell-stock-disclosure:hover {
+  background: var(--pr-hover);
 }
-.cell-stock-table .cell-log-date {
-  white-space: nowrap;
+.cell-stock-disclosure svg {
+  flex: none;
+  color: var(--pr-fg-muted);
+}
+.cell-stock-disclosure[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.cell-workspace .cell-stock-disclosure:focus-visible {
+  outline-offset: -2px;
 }
 .cell-log-note {
   width: 100%;

@@ -40,7 +40,7 @@ export const CULTURE_FIELDS: readonly CultureFieldDef[] = [
   { key: 'coating', label: '코팅', type: 'text', catalog: 'coating', inProfile: true },
   { key: 'dissociation_reagent', label: '계대 시약', type: 'text', catalog: 'dissociation', inProfile: true },
   { key: 'split_ratio', label: '분주 비율', type: 'text', inProfile: true },
-  { key: 'subculture_confluency_pct', label: '계대 시점 confluency', type: 'number', unit: '%', inProfile: true },
+  { key: 'subculture_confluency_pct', label: '계대 시점 덮임률', type: 'number', unit: '%', inProfile: true },
   { key: 'seeding_density', label: '접종 밀도', type: 'text', inProfile: true },
   { key: 'medium_change', label: '배지 교체 주기', type: 'text', inProfile: true },
   { key: 'freezing_medium', label: '동결 배지', type: 'text', catalog: 'freezing_medium', inProfile: true },
