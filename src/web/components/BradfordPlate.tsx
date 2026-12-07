@@ -5,6 +5,7 @@ import { api } from '../api';
 import { btnCls, inputCls, primaryBtnCls, smallIconBtnCls } from './Dialog';
 import { DraftNumber } from './DraftNumber';
 import { movePlateFocus, plateColumns, plateRows } from './bradford-workspace';
+import { concentrationText } from './concentration-text';
 
 interface Grid {
   id: string;
@@ -331,7 +332,7 @@ export function BradfordPlateMap({ data, onChange }: Props) {
             {data.standards.map((s, i) => (
               <button key={i} className="bf-tool" aria-pressed={toolKey === `standard:${i}`} onClick={() => setTool({ kind: 'standard', index: i })}>
                 <span className="bf-swatch" style={wellColors(data, { kind: 'standard', index: i })} />
-                <span>{s.conc}</span>
+                <span>{concentrationText(s.conc)}</span>
                 <span className="bf-tool-count">{wellCounts.get(`standard:${i}`)}</span>
               </button>
             ))}
@@ -420,7 +421,7 @@ export function BradfordPlateMap({ data, onChange }: Props) {
                     const mapping = plate.mappings[i];
                     const value = plate.values[i];
                     const label = !mapping ? '' : mapping.kind === 'standard'
-                      ? String(data.standards[mapping.index].conc)
+                      ? concentrationText(data.standards[mapping.index].conc)
                       : data.samples[mapping.index].name || `시료 ${mapping.index + 1}`;
                     const heat = value !== null && Number.isFinite(span) && span > 0 ? (value - low) / span : 0;
                     const style = mapping ? wellColors(data, mapping) : { '--well-fill': `color-mix(in srgb, var(--pr-fg) ${(2 + heat * 10).toFixed(1)}%, transparent)` } as CSSProperties;

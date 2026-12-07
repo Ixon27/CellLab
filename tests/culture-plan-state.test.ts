@@ -1,7 +1,11 @@
+import { parse } from 'node-html-parser';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { ProfileDto } from '../src/shared/cell-line';
 import type { CultureExecutionPlan } from '../src/shared/culture-plan';
 import { executionProfile, stageReadiness } from '../src/web/cells/culture-plan-state';
+import { ExecutionPlanEditor } from '../src/web/cells/ExecutionPlanEditor';
 
 function profile(id: string, isActive = false): ProfileDto {
   return { id, cellLineId: 'line', name: id, isActive, origin: 'manual', fields: {}, sourceRefs: [], createdAt: 'created', updatedAt: 'updated', executionPlan: null };
@@ -30,5 +34,15 @@ describe('실행 계획의 사용 맥락', () => {
     value.conditions[0].status = 'confirmed';
     value.steps.feed.instructions = '';
     expect(stageReadiness(value, 'feed').needsReview).toBe(true);
+  });
+  it('비교표와 입력 묶음은 같은 조건 이름을 사용하며 이름 없는 조건만 번호로 표시한다', () => {
+    const value = plan();
+    value.conditions[1].label = '   ';
+    const view = parse(renderToStaticMarkup(createElement(ExecutionPlanEditor, { value, onChange: () => {} })));
+    const comparison = view.querySelector('[role="region"][aria-label="실행 조건 비교표"]');
+    expect(comparison?.getAttribute('tabindex')).toBe('0');
+    expect(comparison?.querySelectorAll('th[scope="row"] div:first-child').map(el => el.text)).toEqual(['항목 A', '조건 2']);
+    const conditionLabels = view.querySelector('details')?.querySelectorAll('legend').map(el => el.text);
+    expect(conditionLabels).toEqual(['항목 A', '조건 2']);
   });
 });

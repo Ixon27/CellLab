@@ -12,10 +12,10 @@ import {
   type ProtocolRun,
   type ProtocolRunEdit,
 } from '../../shared/protocol-run';
-import { inputCls, smallBtnCls, smallGhostBtnCls, smallPrimaryBtnCls } from '../components/Dialog';
+import { btnCls, Dialog, inputCls, smallBtnCls, smallGhostBtnCls, smallPrimaryBtnCls, solidDangerBtnCls } from '../components/Dialog';
 import { Markdown } from '../components/Markdown';
-import { fillProtocol, useCellProtocols } from './cell-protocols';
-import { changeRunStep, typedRunStep } from './operations/record-drafts';
+import { fillProtocol, protocolConditionSource, useCellProtocols, type ProtocolProfileSource } from './cell-protocols';
+import { changeRunStep, RECORDED_PROTOCOL, runProtocolChoice, runProtocolSwitch, typedRunStep } from './operations/record-drafts';
 import './cell-protocols.css';
 
 interface StepRow {
@@ -73,7 +73,6 @@ function StepList({
   );
 }
 
-const SAVED = '__saved';
 /** What an edit form starts from: the record's saved run as it was performed, or no protocol. */
 function initialRunEdit(saved: ProtocolRun | null | undefined): ProtocolRunEdit {
   return saved ? { deviations: runDeviations(saved) } : null;
@@ -103,6 +102,7 @@ export function useProtocolRunDraft(saved?: ProtocolRun | null) {
 export function ProtocolRunSection({
   line,
   profile,
+  profileSource,
   folder,
   value,
   onChange,
@@ -113,6 +113,7 @@ export function ProtocolRunSection({
   line: CellLineDto;
   /** Condition set whose values fill the protocol variables (the culture's linked set, else the active one). */
   profile: ProfileDto | null;
+  profileSource: ProtocolProfileSource;
   folder: ProtocolFolder;
   value: ProtocolRunEdit;
   onChange(next: ProtocolRunEdit): void;
@@ -124,8 +125,9 @@ export function ProtocolRunSection({
   const { items, error } = useCellProtocols(line.id);
   const editingRecord = saved !== undefined;
   const [chosen, setChosen] = useState(editingRecord);
-  const [editing, setEditing] = useState<{ index: number; before: string | null } | null>(null);
+  const [editing, setEditing] = useState<{ index: number; before: string | null; initialText: string } | null>(null);
   const [draft, setDraft] = useState('');
+  const [pendingChoice, setPendingChoice] = useState<string | null>(null);
   // Default to the first protocol of the operation's folder once the list arrives, unless the user already chose.
   useEffect(() => {
     if (chosen || value || !items) return;
@@ -149,6 +151,15 @@ export function ProtocolRunSection({
     const next = changeRunStep(value, index, text);
     if (next !== value) onChange(next);
   }
+  function changeChoice(next: string) {
+    const replacement = items?.find((p) => p.id === next);
+    setChosen(true);
+    setEditing(null);
+    setPendingChoice(null);
+    onChange(next === RECORDED_PROTOCOL ? initialRunEdit(saved)
+      : replacement ? { protocolId: replacement.id, protocolUpdatedAt: replacement.updatedAt, deviations: [] }
+      : null);
+  }
   if (error) return <p className="mb-3 text-sm text-danger">{error}</p>;
   if (!items) return <p className="mb-3 text-sm text-fg-muted">프로토콜을 불러오는 중…</p>;
   return (
@@ -158,18 +169,17 @@ export function ProtocolRunSection({
         <select
           aria-label="따를 프로토콜"
           className={`${inputCls} w-auto min-w-56 flex-1`}
-          value={!value ? '' : 'protocolId' in value ? value.protocolId : SAVED}
+          value={runProtocolChoice(value)}
           onChange={(e) => {
-            setChosen(true);
-            setEditing(null);
-            if (e.target.value === SAVED) return onChange(initialRunEdit(saved));
-            const next = items.find((p) => p.id === e.target.value);
-            onChange(next ? { protocolId: next.id, protocolUpdatedAt: next.updatedAt, deviations: [] } : null);
+            const next = e.target.value;
+            const decision = runProtocolSwitch(value, next, saved, editing !== null && draft !== editing.initialText);
+            if (decision === 'confirm') setPendingChoice(next);
+            else if (decision === 'switch') changeChoice(next);
           }}
         >
           <option value="">프로토콜 없이 기록</option>
           {saved && (
-            <option value={SAVED}>
+            <option value={RECORDED_PROTOCOL}>
               {saved.title}
               {saved.version ? ` · ${saved.version}` : ''} · 기록 당시 단계
             </option>
@@ -198,6 +208,11 @@ export function ProtocolRunSection({
       )}
       {(protocol || revising) && (
         <>
+          <p className="mt-1.5 text-xs font-medium text-fg-muted">
+            {revising
+              ? '기록 당시 저장된 단계 · 현재 조건 세트로 다시 채우지 않음'
+              : `단계에 사용한 조건 · ${protocolConditionSource(profile, profileSource)}`}
+          </p>
           <p className="mt-1.5 text-xs text-fg-muted">
             입력한 <strong>이번만 수정</strong>은 적용을 따로 누르지 않아도 기록 저장에 포함됩니다. 원본 프로토콜은 바뀌지 않으며 이 기록에는 원래 단계가 취소선으로 함께 남습니다.
           </p>
@@ -248,8 +263,9 @@ export function ProtocolRunSection({
                       type="button"
                       className={smallBtnCls}
                       onClick={() => {
-                        setDraft(step.modified ?? step.original);
-                        setEditing({ index: step.index, before: step.modified });
+                        const initialText = step.modified ?? step.original;
+                        setDraft(initialText);
+                        setEditing({ index: step.index, before: step.modified, initialText });
                       }}
                     >
                       {step.modified === null ? '이번만 수정' : '다시 수정'}
@@ -269,6 +285,16 @@ export function ProtocolRunSection({
             />
           </div>
         </>
+      )}
+      {pendingChoice !== null && (
+        <Dialog title="이번만 수정한 단계가 있습니다" onClose={() => setPendingChoice(null)} footer={(close) => (
+          <>
+            <button type="button" className={btnCls} onClick={close}>계속 편집</button>
+            <button type="button" className={solidDangerBtnCls} onClick={() => changeChoice(pendingChoice)}>변경 버리고 전환</button>
+          </>
+        )}>
+          <p className="text-sm text-fg-muted">프로토콜 선택을 바꾸면 이 단계의 저장하지 않은 변경이 사라집니다.</p>
+        </Dialog>
       )}
     </section>
   );

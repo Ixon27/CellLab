@@ -7,6 +7,7 @@ import { DEFAULT_LOADING } from '../../shared/western-defaults';
 import { btnCls, inputCls, primaryBtnCls } from './Dialog';
 import { DraftNumber } from './DraftNumber';
 import type { BradfordHandoff } from './bradford-workspace';
+import { concentrationText } from './concentration-text';
 
 interface Props {
   data: BradfordData;
@@ -123,7 +124,7 @@ export function BradfordLoading({ data, handoff, onChange, onCreateWestern, onSe
                         <span className="min-w-0 break-words">{name}</span>
                       </label>
                     </th>
-                    <td className="num">{concentration === null ? '—' : concentration.toLocaleString('ko-KR', { maximumFractionDigits: 3 })}</td>
+                    <td className="num">{concentration === null ? '—' : concentrationText(concentration)}</td>
                     <td className="num font-semibold">{plan?.ok ? plan.sampleUl.toFixed(1) : '—'}</td>
                     <td className="num">{plan?.ok ? plan.diluentUl.toFixed(1) : '—'}</td>
                     <td className="num">{plan?.ok ? plan.bufferUl.toFixed(1) : '—'}</td>

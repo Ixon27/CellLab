@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApiResource } from '../state/useApiResource';
-import { btnCls, Dialog, Field, inputCls } from './Dialog';
+import { btnCls, Dialog, Field, inputCls, smallBtnCls } from './Dialog';
 import { ProtocolPreview, type ReadonlyProtocol } from './ProtocolPreview';
 import { reducedMotion } from './motion';
 
@@ -28,9 +28,10 @@ export function LoadError({ message, onRetry }: { message: string; onRetry(): vo
 }
 
 export type SaveState = 'saved' | 'pending' | 'saving' | 'failed';
-const saveLabels: Record<SaveState, string> = { saved: '저장됨', pending: '저장 대기…', saving: '저장 중…', failed: '저장 실패' };
+const saveLabels: Record<Exclude<SaveState, 'failed'>, string> = { saved: '저장됨', pending: '저장 대기…', saving: '저장 중…' };
 
 export function SaveStatus({ state }: { state: SaveState }) {
+  if (state === 'failed') return null;
   return (
     <span className="workbench-save" role="status" data-state={state}>
       <i aria-hidden />
@@ -48,8 +49,10 @@ export interface WorkflowStep {
   summary: string;
 }
 
+type StepNotice = { message: string; actionLabel: string; onAction(): void; busy?: boolean };
+
 /** Current is a reading position, not a completion status. */
-export function StepRail({ steps, label }: { steps: WorkflowStep[]; label: string }) {
+export function StepRail({ steps, label, notice }: { steps: WorkflowStep[]; label: string; notice?: StepNotice }) {
   const rail = useRef<HTMLElement>(null);
   const [visibleId, setVisibleId] = useState<string | null>(null);
   const sectionIds = steps.map(step => step.id).join(' ');
@@ -120,6 +123,14 @@ export function StepRail({ steps, label }: { steps: WorkflowStep[]; label: strin
 
   return (
     <nav ref={rail} className="workbench-steps" aria-label={label}>
+      {notice && (
+        <div className="workbench-step-notice">
+          <span role="alert">{notice.message}</span>
+          <button type="button" className={smallBtnCls} disabled={notice.busy} onClick={notice.onAction}>
+            {notice.busy ? '저장 중…' : notice.actionLabel}
+          </button>
+        </div>
+      )}
       <div className="workbench-step-links">
         {steps.map((step, i) => (
           <button

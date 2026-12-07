@@ -16,7 +16,7 @@ import { useCopy, useToast } from '../components/Toast';
 import type { ProtocolDocument, ProtocolSummary } from '../pages/Protocols';
 import { requestEditTransition, usePendingEdit } from '../state/edit-transition';
 import { useApiResource } from '../state/useApiResource';
-import { fillProtocol, useCellProtocols } from './cell-protocols';
+import { fillProtocol, protocolConditionSource, useCellProtocols } from './cell-protocols';
 import { CulturePlanGuide, MediumCalculator } from './CulturePlanGuide';
 import { cellDetailHref } from './detail-location';
 import { SourceRefDetails } from './SourceRefDetails';
@@ -296,6 +296,7 @@ function ProtocolPane({
         </div>
       ) : filled && (
         <>
+          <p className="text-xs font-medium text-fg-muted">미리보기에 사용한 조건 · {protocolConditionSource(profile, '활성')}</p>
           {filled.missingFields.length > 0 && (
             <p className="text-xs text-warning">
               조건 미설정: {filled.missingFields.map((f) => f.label).join(', ')} · 배양 조건에서 값을 넣으면 여기와 작업 기록에 채워집니다.

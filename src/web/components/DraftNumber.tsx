@@ -18,19 +18,22 @@ export function readDraftNumber(text: string, { min, max, nullable, integer, val
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'defaultValue' | 'onChange'> & Bounds & {
   value: number | null;
   managed?: boolean;
+  formatDisplay?(value: number): string;
   onCommit(value: number | null): void;
 };
 
 /** A draft stays editable; autosave only receives validated numbers (or an explicitly optional blank). */
-export function DraftNumber({ value, onCommit, managed = false, nullable = false, integer, min, max, validate, step: _step, onBlur, onKeyDown, onInvalid, ...attrs }: Props) {
+export function DraftNumber({ value, onCommit, managed = false, nullable = false, integer, min, max, validate, formatDisplay, step: _step, onFocus, onBlur, onKeyDown, onInvalid, ...attrs }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [focused, setFocused] = useState(false);
   const [showError, setShowError] = useState(false);
   const errorId = useId();
   const input = useRef<HTMLInputElement>(null);
-  const text = draft ?? (value == null ? '' : String(value));
-  const candidate = readDraftNumber(text, { min, max, integer, nullable: nullable && !attrs.required, validate });
+  const raw = value == null ? '' : String(value);
+  const text = draft ?? (focused || value == null || !formatDisplay ? raw : formatDisplay(value));
+  const candidate = readDraftNumber(draft ?? raw, { min, max, integer, nullable: nullable && !attrs.required, validate });
   const invalid = !!candidate.error && (draft !== null || showError);
-  const changed = draft !== null && text !== (value == null ? '' : String(value));
+  const changed = draft !== null && draft !== raw;
   useLayoutEffect(() => { input.current?.setCustomValidity(candidate.error ?? ''); }, [candidate.error]);
   usePendingEdit({
     label: String(attrs['aria-label'] ?? '숫자 입력'),
@@ -39,6 +42,7 @@ export function DraftNumber({ value, onCommit, managed = false, nullable = false
     discard: () => { setDraft(null); setShowError(false); },
   });
   function commit() {
+    if (draft === null) return;
     if (candidate.error) { setShowError(true); return; }
     if (candidate.value !== value) onCommit(candidate.value);
     setDraft(null);
@@ -49,7 +53,9 @@ export function DraftNumber({ value, onCommit, managed = false, nullable = false
     <input {...attrs} ref={input} type="text" inputMode={integer ? 'numeric' : 'decimal'} value={text} aria-invalid={invalid || attrs['aria-invalid']}
       data-number-pending={changed || undefined}
       aria-describedby={described} onChange={e => setDraft(e.currentTarget.value)}
-      onInvalid={e => { setShowError(true); onInvalid?.(e); }} onBlur={e => { if (draft !== null) commit(); onBlur?.(e); }}
+      onFocus={e => { if (formatDisplay) setFocused(true); onFocus?.(e); }}
+      onInvalid={e => { setShowError(true); onInvalid?.(e); }}
+      onBlur={e => { if (formatDisplay) setFocused(false); commit(); onBlur?.(e); }}
       onKeyDown={e => {
         onKeyDown?.(e);
         if (e.defaultPrevented || e.nativeEvent.isComposing || draft === null) return;

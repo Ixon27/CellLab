@@ -1,4 +1,27 @@
-import type { ProtocolRunEdit } from '../../../shared/protocol-run';
+import type { ProtocolRun, ProtocolRunEdit } from '../../../shared/protocol-run';
+
+export const RECORDED_PROTOCOL = '__saved';
+
+export function runProtocolChoice(run: ProtocolRunEdit): string {
+  return !run ? '' : 'protocolId' in run ? run.protocolId : RECORDED_PROTOCOL;
+}
+
+export function runProtocolSwitch(run: ProtocolRunEdit, next: string, saved: ProtocolRun | null | undefined, openStepChanged: boolean) {
+  const current = runProtocolChoice(run);
+  if (next === current) return 'stay';
+  if (openStepChanged) return 'confirm';
+  if (!run) return 'switch';
+  if (current !== RECORDED_PROTOCOL) return run.deviations.length ? 'confirm' : 'switch';
+
+  // The snapshot's original deviations are already saved; only changes relative to it can be lost here.
+  let index = 0;
+  for (const step of saved?.steps ?? []) {
+    if (step.modified === null) continue;
+    const deviation = run.deviations[index++];
+    if (deviation?.index !== step.index || deviation.text !== step.modified) return 'confirm';
+  }
+  return index === run.deviations.length ? 'switch' : 'confirm';
+}
 
 export function changeRunStep(run: ProtocolRunEdit, index: number, text: string | null): ProtocolRunEdit {
   if (!run || (run.deviations.find((d) => d.index === index)?.text ?? null) === text) return run;

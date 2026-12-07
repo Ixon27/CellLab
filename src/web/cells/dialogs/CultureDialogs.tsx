@@ -80,10 +80,11 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
   const target = p.lot?.label ?? p.culture?.label ?? p.line.name;
   const draft = useRecordDraft({ label, at, passage, vials, vessel, use, useValid, thawTargets, profile, location, supplierLot, cellsPerVial, status, type, note, mycoplasma, extra, metrics, records }, save, `${target} · ${titles[action]}`, undefined, protocol.dirty);
   const stage = action === 'lot' || action === 'culture' ? 'stock' : action === 'thaw' ? 'thaw' : 'feed';
+  const linked = executionProfile(p.profiles, p.culture);
   const usedProfile =
     action === 'culture' || action === 'thaw'
       ? (p.profiles.find((v) => v.id === profile) ?? null)
-      : executionProfile(p.profiles, p.culture).profile;
+      : linked.profile;
   // Only thaw and other logs create a record a protocol can attach to; its variables fill like the server's (linked, else active set).
   const runFolder = action === 'thaw' ? 'thaw' : action === 'log' ? 'treatment' : null;
   const runProfile = usedProfile ?? p.profiles.find((v) => v.isActive) ?? null;
@@ -178,6 +179,7 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
     <ProtocolRunSection
       line={p.line}
       profile={runProfile}
+      profileSource={action === 'thaw' && usedProfile ? '선택한' : p.culture && !linked.fallback ? '대상 배양에 연결된' : '활성'}
       folder={runFolder}
       value={protocol.value}
       onChange={protocol.onChange}

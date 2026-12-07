@@ -277,7 +277,7 @@ export function PassageForm({ line, culture, profiles, initialAt, initialPlate, 
   const [busy, setBusy] = useState(false);
   const { root, error, clearError, showError, validate } = useRecordError();
   const recordDraft = useRecordDraft({ at, reagent, common, sourcePlates, perPlate, own, note, records }, save, `${culture.label} · 계대`, undefined, protocol.dirty);
-  const profile = executionProfile(profiles, culture).profile;
+  const { profile, fallback } = executionProfile(profiles, culture);
   const multiPlate = culture.plates.length > 1;
   const byPlate = multiPlate && perPlate && sourcePlates.length > 1;
 
@@ -474,7 +474,7 @@ export function PassageForm({ line, culture, profiles, initialAt, initialPlate, 
         <textarea className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
       <PlanRecordSection profiles={profiles} culture={culture} stage="passage" lineId={line.id} records={records} onRecords={setRecords} changes={protocol.changes}>
-        <ProtocolRunSection line={line} profile={profile} folder="passage" value={protocol.value} onChange={protocol.onChange} onDefault={protocol.onDefault} performed={performed} />
+        <ProtocolRunSection line={line} profile={profile} profileSource={fallback ? '활성' : '대상 배양에 연결된'} folder="passage" value={protocol.value} onChange={protocol.onChange} onDefault={protocol.onDefault} performed={performed} />
       </PlanRecordSection>
       </fieldset>
       <FormError>{error}</FormError>
@@ -730,7 +730,7 @@ export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, d
   const { active: activePlates, selected: sourcePlates, setSelected: setSourcePlates } = useSourcePlates(culture, initialPlate);
   const draft = useRecordDraft({ at, confluency, reagent, counter, recovered, suspension, manualViability, retained, stock, end, testVials, testAt, testNote, note, records, sourcePlates }, save, `${culture.label} · 동결`, undefined, protocol.dirty);
   const multiPlate = culture.plates.length > 1;
-  const profile = executionProfile(profiles, culture).profile;
+  const { profile, fallback } = executionProfile(profiles, culture);
   const { counted, problem: counterProblem } = readCounter(counter);
   const suspensionN = counted ? counted.liveCellsPerMl : numberOrNull(suspension);
   const volume = numberOrNull(counter.countSuspensionMl);
@@ -917,7 +917,7 @@ export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, d
         </Field>
       </fieldset>
       <PlanRecordSection profiles={profiles} culture={culture} stage="freeze" lineId={line.id} records={records} onRecords={setRecords} changes={protocol.changes}>
-        <ProtocolRunSection line={line} profile={profile} folder="freeze" value={protocol.value} onChange={protocol.onChange} onDefault={protocol.onDefault} performed={performed} />
+        <ProtocolRunSection line={line} profile={profile} profileSource={fallback ? '활성' : '대상 배양에 연결된'} folder="freeze" value={protocol.value} onChange={protocol.onChange} onDefault={protocol.onDefault} performed={performed} />
       </PlanRecordSection>
       </fieldset>
       <FormError>{error}</FormError>

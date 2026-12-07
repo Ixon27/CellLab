@@ -69,6 +69,15 @@ describe('vessel product validation', () => {
     expect(() => validateVesselProductInput({ ...base, specStatus: 'product_confirmed', areaCm2PerWell: null, sourceLabel: 's' })).toThrow();
     expect(validateVesselProductInput({ ...base, specStatus: 'product_confirmed', sourceLabel: 's' }).specStatus).toBe('product_confirmed');
   });
+  it('points product form errors at the field that can correct the current draft', () => {
+    expect(() => validateVesselProductInput({ ...base, specStatus: 'product_confirmed' }))
+      .toThrow(expect.objectContaining({ field: 'sourceLabel' }));
+    expect(() => validateVesselProductInput({ ...base, specStatus: 'product_confirmed', areaCm2PerWell: null }))
+      .toThrow(expect.objectContaining({ field: 'areaCm2PerWell' }));
+    expect(() => validateMediumProductInput({ kind: 'other', label: '예시', ingredients: [
+      { label: 'A', value: 1, unit: 'x' }, { label: 'B', value: 1, unit: '' },
+    ] })).toThrow(expect.objectContaining({ field: 'ingredients.1.unit' }));
+  });
   it('rejects malformed values', () => {
     const bad: Record<string, unknown>[] = [
       { label: '' },

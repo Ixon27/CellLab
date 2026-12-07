@@ -1,18 +1,5 @@
 /* Western run workspace: field rows, gel recipe, lane strip, antibody rows and the step checklist. */
 
-.wr-save-error {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  padding: 8px 12px;
-  border: 1px solid var(--pr-line);
-  border-radius: 8px;
-  background: var(--pr-danger-soft);
-  color: var(--pr-danger);
-  font-size: 13px;
-}
-
 /* Label above a content-sized control, with the unit trailing it. */
 .wr-row {
   display: flex;

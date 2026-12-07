@@ -286,7 +286,7 @@ export function OperationLogDialog({
   const formId = useId();
   const { root, error, clearError, showError, validate } = useRecordError();
   const draft = useRecordDraft({ at, note, endStatus, reagent, ratio, confluency, totalCells, counter }, save, `${culture.label} · ${operationLabel(log)} 기록 수정`, undefined, protocol.dirty);
-  const profile = executionProfile(ws.profiles, culture).profile ?? ws.profiles.find((p) => p.isActive) ?? null;
+  const { profile, fallback } = executionProfile(ws.profiles, culture);
   const lot = ws.lots.find((l) => l.id === (op === 'thaw' ? log.thaw?.lotId : log.extra.frozenLotId));
   const children = childCultureIds(log.extra)
     .map((id) => ws.cultures.find((c) => c.id === id)?.label)
@@ -406,7 +406,7 @@ export function OperationLogDialog({
         <textarea className={inputCls} rows={4} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
       <RecordGuide changes={protocol.changes}>
-        <ProtocolRunSection line={ws.line} profile={profile} folder={OPERATION_FOLDERS[op]} value={protocol.value} onChange={protocol.onChange} saved={log.protocolRun} />
+        <ProtocolRunSection line={ws.line} profile={profile} profileSource={fallback ? '활성' : '대상 배양에 연결된'} folder={OPERATION_FOLDERS[op]} value={protocol.value} onChange={protocol.onChange} saved={log.protocolRun} />
       </RecordGuide>
       </fieldset>
       <FormError>{error}</FormError>

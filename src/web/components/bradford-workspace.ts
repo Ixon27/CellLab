@@ -1,5 +1,6 @@
 import type { BradfordData, BradfordResult, SampleFlag } from '../../shared/bradford';
 import { loadingPlan, type WesternData } from '../../shared/western';
+import { concentrationText } from './concentration-text';
 
 export const flagLabels: Record<SampleFlag, string> = {
   above_range: '표준 범위 초과',
@@ -54,7 +55,7 @@ export function bradfordHandoff(
     const warnings = result.samples[index]?.flags.map((flag) => flagLabels[flag]) ?? [];
     const plan = loadingPlan(concentration, loading);
     const excluded = plan
-      ? plan.ok ? null : `현재 조건에서 조제 불가 (최소 ${Number(plan.minConc.toPrecision(4))} µg/µL)`
+      ? plan.ok ? null : `현재 조건에서 조제 불가 (최소 ${concentrationText(plan.minConc)} µg/µL)`
       : concentration === null || !Number.isFinite(concentration) ? '농도 계산 불가' : '양수 농도 필요';
     if (excluded === null) usable.push(index);
     return { name, concentration, plan, warnings, excluded };

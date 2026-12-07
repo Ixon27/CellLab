@@ -9,6 +9,10 @@ function localToday() {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
+export function experimentTitle(prefix: string, date: string, customTitle: string | null) {
+  return customTitle ?? (date ? `${prefix} ${date}` : prefix);
+}
+
 export function ExperimentCreateDialog({
   title: dialogTitle,
   titlePrefix,
@@ -23,11 +27,12 @@ export function ExperimentCreateDialog({
   children?: ReactNode;
 }) {
   const [date, setDate] = useState(localToday);
-  const [title, setTitle] = useState(() => `${titlePrefix} ${date}`);
+  const [customTitle, setCustomTitle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const formId = useId();
   const toast = useToast();
+  const title = experimentTitle(titlePrefix, date, customTitle);
   const trimmedTitle = title.trim();
   const valid = trimmedTitle.length > 0 && trimmedTitle.length <= 200 && date.length === 10;
 
@@ -64,7 +69,7 @@ export function ExperimentCreateDialog({
       <form id={formId} onSubmit={submit}>
         <fieldset className="min-w-0" disabled={busy}>
           <Field label="제목">
-            <input autoFocus required maxLength={200} className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} />
+            <input autoFocus required maxLength={200} className={inputCls} value={title} onChange={(e) => setCustomTitle(e.target.value)} />
           </Field>
           <Field label="실험일">
             <input

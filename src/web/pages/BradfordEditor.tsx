@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useLocation } from 'wouter';
 import * as Plot from '@observablehq/plot';
 import { ArrowLeft, Ban, ChevronRight, Ellipsis, Plus, RotateCcw, Trash2, TriangleAlert } from 'lucide-react';
@@ -18,6 +18,8 @@ import { api } from '../api';
 import { Dialog, btnCls, iconBtnCls, inputCls, primaryBtnCls, smallIconBtnCls, solidDangerBtnCls } from '../components/Dialog';
 import { DraftNumber } from '../components/DraftNumber';
 import { bradfordHandoff, flagLabels } from '../components/bradford-workspace';
+import { bradfordFieldErrors, bradfordSaveFields } from '../components/bradford-save';
+import { concentrationText } from '../components/concentration-text';
 import { PlotFrame } from '../components/PlotFrame';
 import { useToast } from '../components/Toast';
 import { BradfordMeasure, BradfordPlateMap, plateWells, sampleHue } from '../components/BradfordPlate';
@@ -107,7 +109,8 @@ function PlateReps({ data, kind, index }: { data: BradfordData; kind: 'standard'
 export function BradfordEditor({ id }: { id: string }) {
   const [concentrationUnit, setConcentrationUnit] = useState<'ug' | 'mg'>('ug');
   const [detail, setDetail] = useState<Detail | null>(null),
-    [saveState, setSaveState] = useState<SaveState>('saved');
+    [saveState, setSaveState] = useState<SaveState>('saved'),
+    [saveError, setSaveError] = useState('');
   const [selected, setSelected] = useState<number[]>([]),
     [paste, setPaste] = useState<'standards' | 'samples' | null>(null),
     [pasteText, setPasteText] = useState('');
@@ -121,12 +124,18 @@ export function BradfordEditor({ id }: { id: string }) {
   const [removedRows, setRemovedRows] = useState(0);
   const editor = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const dateInput = useRef<HTMLInputElement>(null);
+  const fieldId = useId();
+  const fieldErrors = detail ? bradfordFieldErrors(detail.assay) : null;
+  const needsCorrection = !!(fieldErrors?.title || fieldErrors?.date);
   const revision = useRef(0),
     savedRevision = useRef(0),
     queue = useRef(Promise.resolve()),
     deleted = useRef(false),
     latest = useRef<Detail | null>(null),
-    persisted = useRef<Detail | null>(null);
+    persisted = useRef<Detail | null>(null),
+    savedData = useRef<BradfordData | null>(null);
   const toast = useToast(),
     [, navigate] = useLocation();
   const theme = useResolvedTheme();
@@ -135,6 +144,7 @@ export function BradfordEditor({ id }: { id: string }) {
     if (!initial) return;
     latest.current = initial;
     persisted.current = initial;
+    savedData.current = initial.data;
     setDetail(initial);
   }, [initial]);
   useEffect(() => {
@@ -174,46 +184,65 @@ export function BradfordEditor({ id }: { id: string }) {
       const current = latest.current;
       const version = revision.current;
       if (!current || version === savedRevision.current || deleted.current) return;
-      setSaveState('saving');
-      const response = await api<Detail>(`/api/bradford/${id}`, {
-        method: 'PUT',
-        json: { title: current.assay.title, performedAt: current.assay.performed_at, protocolId: current.assay.protocol_id, data: current.data },
-      });
+      const previous = persisted.current!;
+      const json = bradfordSaveFields(current, { assay: previous.assay, data: savedData.current! });
+      if (json) setSaveState('saving');
+      let response: Detail;
+      try {
+        response = json ? await api<Detail>(`/api/bradford/${id}`, { method: 'PUT', json }) : previous;
+      } catch (cause) {
+        if (!deleted.current && version === revision.current) {
+          setSaveError(cause instanceof Error && cause.message ? cause.message : '변경 사항을 저장하지 못했습니다.');
+          setSaveState('failed');
+        }
+        throw cause;
+      }
       persisted.current = response;
+      if (json?.data) savedData.current = json.data;
       savedRevision.current = Math.max(savedRevision.current, version);
       if (version !== revision.current || deleted.current) return;
-      latest.current = response;
-      setDetail(response);
+      const errors = bradfordFieldErrors(current.assay);
+      const next = errors.title || errors.date ? {
+        ...response,
+        assay: {
+          ...response.assay,
+          title: errors.title ? current.assay.title : response.assay.title,
+          performed_at: errors.date ? current.assay.performed_at : response.assay.performed_at,
+        },
+      } : response;
+      savedData.current = next.data;
+      latest.current = next;
+      setDetail(next);
+      setSaveError('');
       setSaveState('saved');
     }
     queue.current = queue.current.then(write, write);
     return queue.current;
   }, [id]);
-  const reportSaveError = useCallback((cause: unknown) => {
-    setSaveState('failed');
-    toast(cause instanceof Error ? cause.message : '저장에 실패했습니다', { tone: 'error' });
-  }, [toast]);
   useEffect(() => {
     if (revision.current === savedRevision.current) return;
-    const timer = setTimeout(() => void flush().catch(reportSaveError), 800);
+    const timer = setTimeout(() => void flush().catch(() => { /* The rail reports the error. */ }), 800);
     return () => clearTimeout(timer);
-  }, [detail, flush, reportSaveError]);
+  }, [detail, flush]);
   async function saveEdits() {
     try {
       while (!deleted.current && revision.current !== savedRevision.current) await flush();
-      return !deleted.current && revision.current === savedRevision.current;
-    } catch (cause) {
-      reportSaveError(cause);
+      if (deleted.current || !latest.current) return false;
+      const errors = bradfordFieldErrors(latest.current.assay);
+      return !errors.title && !errors.date;
+    } catch {
       return false;
     }
   }
   usePendingEdit({
-    dirty: saveState !== 'saved',
+    dirty: saveState !== 'saved' || needsCorrection,
     save: saveEdits,
     discard: () => {
       savedRevision.current = ++revision.current;
       latest.current = persisted.current;
+      savedData.current = persisted.current?.data ?? null;
       setDetail(persisted.current);
+      setSaveError('');
       setSaveState('saved');
     },
     label: '단백질 정량',
@@ -222,7 +251,16 @@ export function BradfordEditor({ id }: { id: string }) {
     revision.current++;
     latest.current = next;
     setDetail(next);
-    setSaveState('pending');
+    setSaveState((state) => state === 'failed' ? state : 'pending');
+  }
+  function updateAssay(patch: Partial<Detail['assay']>) {
+    const current = latest.current;
+    if (current) change({ ...current, assay: { ...current.assay, ...patch } });
+  }
+  function focusMetadataError() {
+    const field = fieldErrors?.title ? titleInput.current : dateInput.current;
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: 'center' });
   }
   function update(data: BradfordData) {
     const current = latest.current;
@@ -256,7 +294,7 @@ export function BradfordEditor({ id }: { id: string }) {
         Plot.line(curve, { x: 'x', y: 'y', stroke: accent, strokeWidth: 2 }),
         // Drop lines read each sample's concentration off the x axis.
         Plot.ruleX(samples, { x: 'x', y1: floor, y2: 'y', stroke: 'hue', strokeOpacity: 0.6, strokeDasharray: '3,3' }),
-        Plot.dot(points, { x: 'x', y: 'y', r: 4, fill: 'currentColor', title: (p) => `표준 ${p.x} µg/mL\n흡광도 ${p.y.toFixed(4)}` }),
+        Plot.dot(points, { x: 'x', y: 'y', r: 4, fill: 'currentColor', title: (p) => `표준 ${concentrationText(p.x)} µg/mL\n흡광도 ${p.y.toFixed(4)}` }),
         Plot.dot(samples, {
           x: 'x',
           y: 'y',
@@ -264,7 +302,7 @@ export function BradfordEditor({ id }: { id: string }) {
           symbol: 'diamond',
           fill: 'hue',
           stroke: theme === 'dark' ? '#16171d' : '#fff',
-          title: (s) => `${s.name}\n${s.x.toFixed(1)} µg/mL`,
+          title: (s) => `${s.name}\n${concentrationText(s.x)} µg/mL`,
         }),
       ],
     };
@@ -296,6 +334,10 @@ export function BradfordEditor({ id }: { id: string }) {
     }
   }
   async function makeWestern(loading: NonNullable<BradfordData['loading']>, sampleIndexes: number[]) {
+    if (needsCorrection) {
+      focusMetadataError();
+      throw new Error('실험 제목과 실험일을 확인한 후 다시 시도하세요.');
+    }
     const invalid = editor.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
     if (invalid) {
       invalid.focus();
@@ -322,7 +364,7 @@ export function BradfordEditor({ id }: { id: string }) {
       navigate('/bradford');
     } catch (cause) {
       deleted.current = false;
-      void flush().catch(reportSaveError);
+      void flush().catch(() => { /* The rail reports the error. */ });
       throw cause;
     }
   }
@@ -345,7 +387,7 @@ export function BradfordEditor({ id }: { id: string }) {
   const quantified = result.samples.filter((s) => s.stockUgPerUl !== null).length;
   const handoff = bradfordHandoff(d.samples, result, d.loading ?? DEFAULT_LOADING, selected);
   function askRemoveRow(kind: 'standard' | 'sample', index: number) {
-    const name = kind === 'standard' ? `표준 ${d.standards[index].conc} µg/mL` : d.samples[index].name || `시료 ${index + 1}`;
+    const name = kind === 'standard' ? `표준 ${concentrationText(d.standards[index].conc)} µg/mL` : d.samples[index].name || `시료 ${index + 1}`;
     setRemoval({
       name,
       description: plate
@@ -360,7 +402,7 @@ export function BradfordEditor({ id }: { id: string }) {
   }
   function askRemoveRep(kind: 'standard' | 'sample', index: number) {
     const row = kind === 'standard' ? d.standards[index] : d.samples[index];
-    const name = 'conc' in row ? `표준 ${row.conc} µg/mL` : row.name || `시료 ${index + 1}`;
+    const name = 'conc' in row ? `표준 ${concentrationText(row.conc)} µg/mL` : row.name || `시료 ${index + 1}`;
     const reps = row.reps.slice(0, -1);
     const apply = () => {
       if (kind === 'standard') update({ ...d, standards: d.standards.map((v, i) => i === index ? { ...v, reps } : v) });
@@ -413,23 +455,34 @@ export function BradfordEditor({ id }: { id: string }) {
         <Link href="/bradford" className={iconBtnCls} aria-label="단백질 정량 목록" title="단백질 정량 목록">
           <ArrowLeft size={16} />
         </Link>
-        <input
-          aria-label="실험 제목"
-          className="workbench-title"
-          value={detail.assay.title}
-          onChange={(e) => change({ ...detail, assay: { ...detail.assay, title: e.target.value } })}
-        />
-        <SaveStatus state={saveState} />
+        <div className="bf-title-field">
+          <input
+            ref={titleInput}
+            aria-label="실험 제목"
+            aria-invalid={!!fieldErrors?.title}
+            aria-describedby={fieldErrors?.title ? `${fieldId}-title` : undefined}
+            className="workbench-title"
+            value={detail.assay.title}
+            onChange={(e) => updateAssay({ title: e.target.value })}
+          />
+          {fieldErrors?.title && <p id={`${fieldId}-title`} className="text-xs text-danger">{fieldErrors.title}</p>}
+        </div>
+        {!saveError && (!needsCorrection || saveState !== 'saved') && <SaveStatus state={saveState} />}
         <WorkflowProtocol choices={protocols} value={detail.assay.protocol_id}
-          onChange={protocolId => change({ ...detail, assay: { ...detail.assay, protocol_id: protocolId } })} />
-        {saveState === 'failed' && <button className={btnCls} onClick={() => void flush().catch(reportSaveError)}>저장 다시 시도</button>}
-        <input
-          aria-label="실험일"
-          type="date"
-          className={`${inputCls} w-[140px]`}
-          value={detail.assay.performed_at.slice(0, 10)}
-          onChange={(e) => change({ ...detail, assay: { ...detail.assay, performed_at: e.target.value } })}
-        />
+          onChange={protocol_id => updateAssay({ protocol_id })} />
+        <div>
+          <input
+            ref={dateInput}
+            aria-label="실험일"
+            aria-invalid={!!fieldErrors?.date}
+            aria-describedby={fieldErrors?.date ? `${fieldId}-date` : undefined}
+            type="date"
+            className={`${inputCls} w-[140px] ${fieldErrors?.date ? 'border-danger' : ''}`}
+            value={detail.assay.performed_at.includes('T') || detail.assay.performed_at.includes(' ') ? detail.assay.performed_at.slice(0, 10) : detail.assay.performed_at}
+            onChange={(e) => updateAssay({ performed_at: e.target.value })}
+          />
+          {fieldErrors?.date && <p id={`${fieldId}-date`} className="text-xs text-danger">{fieldErrors.date}</p>}
+        </div>
         <div className="relative" ref={menuRef}>
           <button className={iconBtnCls} aria-label="더 보기" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
             <Ellipsis size={16} />
@@ -455,7 +508,16 @@ export function BradfordEditor({ id }: { id: string }) {
         </div>
       </header>
 
-      <StepRail steps={steps} label="정량 단계" />
+      <StepRail steps={steps} label="정량 단계" notice={saveError ? {
+        message: `저장 실패 · ${saveError}`,
+        actionLabel: '저장 다시 시도',
+        onAction: () => void saveEdits(),
+        busy: saveState === 'saving',
+      } : needsCorrection ? {
+        message: '저장하려면 표시된 실험 정보를 수정하세요.',
+        actionLabel: '입력 확인',
+        onAction: focusMetadataError,
+      } : undefined} />
 
       <StepSection id="bf-measure" n={stepNumber('bf-measure')} title="측정값">
         <BradfordMeasure data={d} onChange={update} />
@@ -600,6 +662,7 @@ export function BradfordEditor({ id }: { id: string }) {
                           step="any"
                           className={`${inputCls} w-[84px]`}
                           value={s.conc / unitFactor}
+                          formatDisplay={concentrationText}
                           validate={(value) => {
                             if (value === null) return undefined;
                             const conc = value * unitFactor;
@@ -628,7 +691,7 @@ export function BradfordEditor({ id }: { id: string }) {
                       <td>
                         <button
                           className={smallIconBtnCls}
-                          aria-label={`표준 ${s.conc} µg/mL 삭제`}
+                          aria-label={`표준 ${concentrationText(s.conc)} µg/mL 삭제`}
                           title="표준 삭제"
                           disabled={d.standards.length <= 1}
                           onClick={() => askRemoveRow('standard', i)}
@@ -774,9 +837,9 @@ export function BradfordEditor({ id }: { id: string }) {
                       </td>
                       <td className="num">{numberText(r.mean)}</td>
                       <td className="num">{numberText(r.cv, 1)}</td>
-                      <td className="num">{numberText(r.wellUgPerMl, 1)}</td>
+                      <td className="num">{r.wellUgPerMl === null ? '—' : concentrationText(r.wellUgPerMl)}</td>
                       <td className="num">
-                        <span className="bf-result">{numberText(r.stockUgPerUl, 3)}</span>
+                        <span className="bf-result">{r.stockUgPerUl === null ? '—' : concentrationText(r.stockUgPerUl)}</span>
                       </td>
                       <td>
                         {r.stockUgPerUl === null && <p className="text-[11px] text-danger">농도 계산 불가</p>}

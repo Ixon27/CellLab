@@ -37,7 +37,7 @@ export function FeedForm({ line, culture, profiles, initialAt, initialLog, onSav
   const [busy, setBusy] = useState(false);
   const { root, error, clearError, showError, validate } = useRecordError();
   const draft = useRecordDraft({ at, mode, removed, added, medium, productId, note, records }, save, `${culture.label} · 배지 작업`, onDiscard, protocol.dirty);
-  const profile = executionProfile(profiles, culture).profile;
+  const { profile, fallback } = executionProfile(profiles, culture);
   async function save() {
     if (busy) return false;
     clearError();
@@ -80,6 +80,7 @@ export function FeedForm({ line, culture, profiles, initialAt, initialLog, onSav
     <ProtocolRunSection
       line={line}
       profile={profile}
+      profileSource={fallback ? '활성' : '대상 배양에 연결된'}
       folder="feed"
       value={protocol.value}
       onChange={protocol.onChange}

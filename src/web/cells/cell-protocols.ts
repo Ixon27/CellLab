@@ -28,3 +28,9 @@ export function useCellProtocols(lineId: string) {
 export function fillProtocol(body: string, line: CellLineDto, profile: ProfileDto | null, performed: SopValues = {}): SopPreview {
   return previewSop(body, { name: line.name, max_passage: line.maxPassage }, { ...profile?.fields, ...performed });
 }
+
+export type ProtocolProfileSource = '대상 배양에 연결된' | '선택한' | '활성';
+
+export function protocolConditionSource(profile: ProfileDto | null, source: ProtocolProfileSource): string {
+  return profile ? `${source} 조건 세트: ${profile.name}` : '적용할 조건 세트 없음';
+}

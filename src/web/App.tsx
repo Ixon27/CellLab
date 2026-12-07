@@ -296,6 +296,7 @@ function CellShell() {
   const [compactSidebar, setCompactSidebar] = useState(() => matchMedia(COMPACT_SIDEBAR_QUERY).matches);
   const sidebarOpen = compactSidebar ? compactSidebarOpen : wideSidebarOpen;
   const sidebarToggle = useRef<HTMLButtonElement>(null);
+  const main = useRef<HTMLElement>(null);
   const [location] = useLocation();
   const search = useCellSearch();
   const node = search.get('node');
@@ -348,6 +349,11 @@ function CellShell() {
           dismissCompactSidebar(true);
         }}
       >
+        <a href="#cell-workspace"
+          className="no-drag sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-24 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:text-accent focus:shadow-lg"
+          onClick={event => { event.preventDefault(); dismissCompactSidebar(false); main.current?.focus({ preventScroll: true }); }}>
+          본문으로 건너뛰기
+        </a>
         <Header sidebarOpen={sidebarOpen} sidebarToggle={sidebarToggle}
           onToggleSidebar={() => (compactSidebar ? setCompactSidebarOpen : setWideSidebarOpen)(open => !open)} />
         {setupError && (
@@ -361,7 +367,7 @@ function CellShell() {
         <div className="cell-shell-body">
           <Sidebar open={sidebarOpen} />
           <div ref={setSectionDock} className="cell-section-dock" />
-          <main id="cell-workspace" className="cell-reading-pane min-h-0 min-w-0 overflow-auto">
+          <main ref={main} tabIndex={-1} id="cell-workspace" className="cell-reading-pane min-h-0 min-w-0 overflow-auto">
             <Switch>
               <Route path="/lab-products">
                 <LabProducts />

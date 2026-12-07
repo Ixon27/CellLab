@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { overviewSelection, readableViewport, reframeViewport } from '../src/web/cells/lineage-viewport';
+import {
+  lineageLandmarkIds, pickLineageNode, placeLineageLabels, readableViewport, reframeViewport,
+  type LineageAnchor,
+} from '../src/web/cells/lineage-viewport';
 
 const inline = { width: 620, height: 360 };
 const focus = { width: 1420, height: 760 };
@@ -35,14 +38,69 @@ describe('lineage viewport', () => {
     expect(screenPoint(after, restored)).toEqual({ x: 50, y: 60 });
   });
 
-  it('tracks the selected marker even at an extreme fit scale and avoids clipping its label at the top', () => {
-    const node = { x: 4300, y: 1120 };
-    const viewport = { x: 190, y: 2, zoom: 0.025 };
-    const marker = overviewSelection(node, 104, viewport, inline);
-    expect(marker).toEqual({ x: 297.5, y: 30, labelY: 39.3, below: true });
+  it('prioritizes visible splits and merges, rather than labeling every linear step or a filtered branch', () => {
+    const ids = ['root', 'step', 'split', 'left', 'right', 'merge', 'leaf', 'isolated'];
+    const edges = [
+      { source: 'root', target: 'step' },
+      { source: 'step', target: 'split' },
+      { source: 'step', target: 'filtered' },
+      { source: 'split', target: 'left' },
+      { source: 'split', target: 'right' },
+      { source: 'left', target: 'merge' },
+      { source: 'right', target: 'merge' },
+      { source: 'merge', target: 'leaf' },
+    ];
+    expect(lineageLandmarkIds(ids, edges)).toEqual(['split', 'merge', 'root', 'isolated']);
+  });
 
-    const panned = overviewSelection(node, 104, { ...viewport, x: 100, y: 102 }, inline);
-    expect(panned).toEqual({ x: 207.5, y: 130, labelY: 120.7, below: false });
-    expect(overviewSelection(node, 104, { ...viewport, x: -120 }, inline)).toBeNull();
+  it('keeps an extreme-fit selection readable, and moves its caption inside the canvas at the top or sides', () => {
+    const selected = { id: 'selected', x: 4300, y: 1120, height: 104, selected: true };
+    const viewport = { x: 190, y: 2, zoom: 0.025 };
+    const [top] = placeLineageLabels([selected], viewport, inline);
+    expect(top.point).toEqual({ x: 297.5, y: 30 });
+    expect(top.rect.top).toBeCloseTo(39.3);
+
+    const [panned] = placeLineageLabels([selected], { ...viewport, x: -106.5, y: 102 }, inline);
+    expect(panned.point).toEqual({ x: 1, y: 130 });
+    expect(panned.rect.left).toBeGreaterThan(0);
+    expect(panned.rect.top + panned.rect.height).toBeLessThan(panned.point.y);
+    expect(panned.rect.height).toBe(top.rect.height);
+    expect(placeLineageLabels([selected], { ...viewport, x: -120 }, inline)).toEqual([]);
+  });
+
+  it('omits crowded landmarks and fits the remaining labels around the inspection card', () => {
+    const anchors = [
+      { id: 'selected', x: 2600, y: 3600, height: 104, selected: true },
+      { id: 'crowded', x: 2640, y: 3600, height: 104 },
+      { id: 'branch', x: 8600, y: 3600, height: 104 },
+      { id: 'blocked', x: 2600, y: 400, height: 104 },
+    ];
+    const viewport = { x: 0, y: 0, zoom: 0.05 };
+    const inspection = { id: 'leaf', point: { x: 120, y: 235 }, rect: { left: 8, top: 8, width: 300, height: 65 } };
+    const labels = placeLineageLabels(anchors, viewport, inline, inspection);
+    expect(labels.map(({ id }) => id)).toEqual(['selected', 'branch']);
+    expect(labels[0].rect.left + labels[0].rect.width).toBeLessThan(labels[1].rect.left);
+  });
+
+  it('limits the number of passive captions even when many branches fit without collisions', () => {
+    const branches = Array.from({ length: 14 }, (_, index) => ({
+      id: `branch-${index}`, x: (100 + (index % 7) * 185) * 10,
+      y: (220 + Math.floor(index / 7) * 240) * 10, height: 104,
+    }));
+    const labels = placeLineageLabels(branches, { x: 0, y: 0, zoom: 0.1 }, focus);
+    expect(labels.length).toBeGreaterThan(1);
+    expect(labels.length).toBeLessThan(branches.length);
+  });
+
+  it('picks an unannotated node or plate near the pointer at deep fit without grabbing empty canvas', () => {
+    const nodes: LineageAnchor[] = [
+      { id: 'branch', x: 4200, y: 1120, height: 104 },
+      { id: 'unannotated', x: 4500, y: 1200, height: 104 },
+      { id: 'plate', x: 4800, y: 1180, height: 44 },
+    ];
+    const viewport = { x: 185, y: 6, zoom: 0.02 };
+    expect(pickLineageNode(nodes, { x: 276, y: 33 }, viewport, inline)).toBe('unannotated');
+    expect(pickLineageNode(nodes, { x: 284, y: 33 }, viewport, inline)).toBe('plate');
+    expect(pickLineageNode(nodes, { x: 284, y: 50 }, viewport, inline)).toBeUndefined();
   });
 });

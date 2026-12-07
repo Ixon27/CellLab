@@ -2,60 +2,159 @@ import { getNodesBounds, getViewportForBounds, ReactFlow, useReactFlow, useStore
 import type { Edge, Node, NodeTypes, Viewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { ChevronDown, LocateFixed, Maximize, Maximize2, Minus, Plus } from 'lucide-react';
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Dialog, primaryBtnCls, smallBtnCls, smallGhostBtnCls } from '../components/Dialog';
 import { useResolvedTheme } from '../state/theme';
-import { overviewSelection, readableViewport, reframeViewport, type GraphSize } from './lineage-viewport';
+import {
+  lineageScreenPoint, lineageZoomLevel, pickLineageNode, placeLineageLabels, readableViewport, reframeViewport,
+  type GraphSize, type LineageAnchor,
+} from './lineage-viewport';
 
-const OVERVIEW_ZOOM = 0.8;
-
-interface Anchor {
-  id: string;
-  x: number;
-  y: number;
+export interface LineageNodeCaption {
+  name: string;
+  status: string;
+  shortName?: string;
 }
+
+type CaptionedNode = Node<{ caption: LineageNodeCaption }>;
 
 interface Frame {
   size: GraphSize;
-  anchor: Anchor;
+  anchor: LineageAnchor;
 }
 
-function nodeAnchor(node: Node): Anchor {
-  return { id: node.id, x: node.position.x + (node.width ?? 0) / 2, y: node.position.y + (node.height ?? 0) / 2 };
+function nodeAnchor({ id, position, width = 0, height = 0 }: Node): LineageAnchor {
+  return { id, x: position.x + width / 2, y: position.y + height / 2, height };
 }
 
-function OverviewSelection({ anchor, height, label }: { anchor: Anchor; height: number; label: string }) {
-  // Only the screen-space annotation follows the gesture. The graph and layout are not updated.
+function eventNodeId(target: EventTarget | null) {
+  return target instanceof Element ? target.closest('.react-flow__node')?.getAttribute('data-id') ?? undefined : undefined;
+}
+
+function GraphAnnotations({
+  canvas, nodes, landmarkIds, selected, level,
+}: {
+  canvas: RefObject<HTMLDivElement>;
+  nodes: ReadonlyMap<string, CaptionedNode>;
+  landmarkIds: readonly string[];
+  selected: CaptionedNode | undefined;
+  level: 'compact' | 'far';
+}) {
+  // Subscribe here, not on React Flow or the layout owner, so a gesture only moves the annotations.
   const viewport = useViewport();
   const width = useStore((state) => state.width);
-  const canvasHeight = useStore((state) => state.height);
-  const position = overviewSelection(anchor, height, viewport, { width, height: canvasHeight });
-  if (!position) return null;
+  const height = useStore((state) => state.height);
+  const { getViewport } = useReactFlow();
+  const [inspectedId, setInspectedId] = useState<string>();
+  const inspectionCard = useRef<HTMLDivElement>(null);
+  const [inspectionHeight, setInspectionHeight] = useState(0);
+  const byX = useMemo(() => level === 'far'
+    ? Array.from(nodes.values(), nodeAnchor).sort((a, b) => a.x - b.x)
+    : [], [level, nodes]);
+  const nodeDots = useMemo(() => byX.map(({ x, y }) => `M${x},${y}h.01`).join(''), [byX]);
+  const landmarks = useMemo(() => {
+    const anchors: LineageAnchor[] = selected ? [{ ...nodeAnchor(selected), selected: true }] : [];
+    for (const id of landmarkIds) {
+      if (id === selected?.id) continue;
+      const node = nodes.get(id);
+      if (node) anchors.push(nodeAnchor(node));
+    }
+    return anchors;
+  }, [landmarkIds, nodes, selected]);
+
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const active = element.ownerDocument.activeElement;
+    let focused = active?.matches(':focus-visible') && element.contains(active) ? eventNodeId(active) : undefined;
+    let hovered: string | undefined;
+    setInspectedId(focused);
+    const onFocus = (event: FocusEvent) => {
+      focused = event.target instanceof Element && event.target.matches(':focus-visible') ? eventNodeId(event.target) : undefined;
+      setInspectedId(focused ?? hovered);
+    };
+    const onBlur = () => {
+      focused = undefined;
+      setInspectedId(hovered);
+    };
+    const onLeave = () => {
+      hovered = undefined;
+      setInspectedId(focused);
+    };
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      let id = event.buttons ? undefined : eventNodeId(event.target);
+      if (!id && !event.buttons && level === 'far') {
+        const rect = element.getBoundingClientRect();
+        id = pickLineageNode(byX, { x: event.clientX - rect.left, y: event.clientY - rect.top }, getViewport(), rect);
+      }
+      if (id === hovered) return;
+      hovered = id;
+      setInspectedId(hovered ?? focused);
+    };
+    element.addEventListener('focusin', onFocus, true);
+    element.addEventListener('focusout', onBlur, true);
+    element.addEventListener('pointermove', onMove);
+    element.addEventListener('pointerleave', onLeave);
+    return () => {
+      element.removeEventListener('focusin', onFocus, true);
+      element.removeEventListener('focusout', onBlur, true);
+      element.removeEventListener('pointermove', onMove);
+      element.removeEventListener('pointerleave', onLeave);
+    };
+  }, [byX, canvas, getViewport, level]);
+
+  const inspected = inspectedId === undefined ? undefined : nodes.get(inspectedId);
+  const caption = inspected?.data.caption;
+  const inspectionWidth = Math.max(0, Math.min(320, width - 16));
+  useLayoutEffect(() => {
+    if (inspectionCard.current) setInspectionHeight(inspectionCard.current.offsetHeight);
+  }, [caption, inspectionWidth, height]);
+  const point = inspected && lineageScreenPoint(nodeAnchor(inspected), viewport);
+  const bottom = point && point.y < height / 2;
+  const inspection = inspected && point && {
+    id: inspected.id,
+    point,
+    rect: { left: 8, top: bottom ? height - inspectionHeight - 8 : 8, width: inspectionWidth, height: inspectionHeight },
+  };
+  const labels = level === 'far' ? placeLineageLabels(landmarks, viewport, { width, height }, inspection) : [];
   return (
-    <div className="cell-overview-selection" aria-hidden>
-      <span className="cell-overview-marker" style={{ left: position.x, top: position.y }} />
-      <span
-        className="cell-overview-label"
-        data-below={position.below || undefined}
-        style={{
-          left: `clamp(min(112px, 50%), ${position.x}px, max(calc(100% - 112px), 50%))`,
-          top: position.labelY,
-        }}
-      >
-        {label}
-      </span>
+    <div className="cell-graph-annotations" aria-hidden>
+      {level === 'far' && viewport.zoom < 0.14 && (
+        <svg className="cell-graph-dots">
+          <path d={nodeDots} transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.zoom})`} />
+        </svg>
+      )}
+      {labels.map(({ id, point, rect }) => {
+        const { name, status } = nodes.get(id)!.data.caption;
+        return (
+          <div key={id} data-selected={id === selected?.id || undefined}>
+            <span className="cell-graph-pin" style={{ left: point.x, top: point.y }} />
+            <div className="cell-graph-caption" style={rect}><strong>{name}</strong><span>{status}</span></div>
+          </div>
+        );
+      })}
+      {inspection && caption && (
+        <>
+          <span className="cell-graph-pin cell-graph-pin-active" style={{ left: inspection.point.x, top: inspection.point.y }} />
+          <div className="cell-graph-caption cell-graph-inspection" ref={inspectionCard}
+            style={{ left: 8, width: inspectionWidth, maxHeight: height - 16, [bottom ? 'bottom' : 'top']: 8 }}>
+            <strong>{caption.name}</strong><span>{caption.status}</span>
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
-interface Props<N extends Node, E extends Edge> {
+interface Props<N extends CaptionedNode, E extends Edge> {
   nodes: N[];
   edges: E[];
   nodeTypes: NodeTypes;
   id: string;
   headingId: string;
-  selectionLabel?: string;
+  landmarkIds: readonly string[];
   hiddenSelection?: string;
   emptyMessage?: string;
   hideEnded: boolean;
@@ -70,13 +169,14 @@ interface Props<N extends Node, E extends Edge> {
   onActivateEdge(edge: E): void;
 }
 
-export function LineageGraphPanel<N extends Node, E extends Edge>({
-  nodes, edges, nodeTypes, emptyMessage, id, headingId, selectionLabel, hiddenSelection, hideEnded, onHideEndedChange, displayActions, onReceive,
+export function LineageGraphPanel<N extends CaptionedNode, E extends Edge>({
+  nodes, edges, nodeTypes, emptyMessage, id, headingId, landmarkIds, hiddenSelection, hideEnded, onHideEndedChange, displayActions, onReceive,
   onShowSelection, selectionControls, onShowJournal, journalControls, onActivateNode, onActivateEdge,
 }: Props<N, E>) {
   const theme = useResolvedTheme();
   const { getViewport, setViewport, zoomIn, zoomOut } = useReactFlow<N, E>();
-  const overview = useStore((state) => state.transform[2] < OVERVIEW_ZOOM);
+  const zoomLevel = useStore((state) => lineageZoomLevel(state.transform[2]));
+  const overview = zoomLevel === 'detail' ? undefined : zoomLevel;
   const [ready, setReady] = useState(false);
   const [focused, setFocused] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -97,6 +197,7 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
   const inlineHeight = useRef<number>();
   const returnToSelection = useRef(false);
   const chosenOnCanvas = useRef<string>();
+  const nodesById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
   const selected = useMemo(() => nodes.find((node) => node.selected), [nodes]);
   const target = selected ?? nodes[0];
   const anchor = useMemo(() => target && nodeAnchor(target), [target]);
@@ -135,7 +236,7 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
       if (!focused && inlineView.current) {
         const saved = inlineView.current;
         inlineView.current = null;
-        const savedNode = nodes.find((node) => node.id === saved.anchor.id);
+        const savedNode = nodesById.get(saved.anchor.id);
         const current = savedNode && nodeAnchor(savedNode);
         void setViewport(current
           ? reframeViewport(saved.viewport, saved.size, size, current.x - saved.anchor.x, current.y - saved.anchor.y)
@@ -160,7 +261,7 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
     const observer = new ResizeObserver(placeViewport);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [anchor, focused, ready, nodes, getViewport, setViewport]);
+  }, [anchor, focused, ready, nodesById, getViewport, setViewport]);
 
   const expand = () => {
     if (lastFrame.current) inlineView.current = { ...lastFrame.current, viewport: getViewport() };
@@ -314,7 +415,7 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
               )}
             </div>
           )}
-          <div ref={canvas} className="cell-graph" data-overview={overview || undefined} onWheelCapture={(event) => {
+          <div ref={canvas} className="cell-graph" data-overview={overview} onWheelCapture={(event) => {
             // Chromium can scroll the page on the compositor before dispatching a wheel event.
             // If that moved the canvas under the pointer, don't apply the same delta again as zoom.
             if (!event.cancelable) event.stopPropagation();
@@ -325,7 +426,7 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
             const id = element.getAttribute('data-id');
             if (!id) return;
             if (element.matches('.react-flow__node')) {
-              const node = nodes.find((node) => node.id === id);
+              const node = nodesById.get(id);
               if (!node) return;
               event.preventDefault();
               event.stopPropagation();
@@ -356,9 +457,7 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
               deleteKeyCode={null}
               proOptions={{ hideAttribution: true }}
             />
-            {overview && selected && anchor && selectionLabel && (
-              <OverviewSelection anchor={anchor} height={selected.height ?? 0} label={selectionLabel} />
-            )}
+            {overview && <GraphAnnotations canvas={canvas} nodes={nodesById} landmarkIds={landmarkIds} selected={selected} level={overview} />}
           </div>
         </div>,
         host,

@@ -10,17 +10,18 @@ import { inputCls, primaryBtnCls, smallBtnCls } from '../components/Dialog';
 import { LoadError } from '../components/Workbench';
 import { requestEditTransition } from '../state/edit-transition';
 import { useApiResource } from '../state/useApiResource';
-import { LineageGraphPanel } from './LineageGraphPanel';
+import { LineageGraphPanel, type LineageNodeCaption } from './LineageGraphPanel';
 import { CULTURE_STATUS_LABELS, NodeDrawer } from './NodeDrawer';
 import { ReceiveCultureDialog, ReceiveLotDialog, ThawDialog } from './dialogs/CultureDialogs';
 import { JournalNote } from './JournalNote';
 import { logLabels, OperationLogDialog, RecordActions, type LineageWorkspace } from './RecordActions';
 import { recordDateParts, RecordBadge } from './record-display';
+import { lineageLandmarkIds } from './lineage-viewport';
 import { StockInventory } from './StockInventory';
 import './lineage-workspace.css';
 
-type StockNode = Node<{ work: LineageNode; status: string; detail: string | null; plates: number; expanded: boolean; onToggle(): void }, 'lineage'>;
-type PlateNode = Node<{ cultureId: string; no: number; status: PlateStatus }, 'plate'>;
+type StockNode = Node<{ work: LineageNode; caption: LineageNodeCaption; detail: string | null; plates: number; expanded: boolean; onToggle(): void }, 'lineage'>;
+type PlateNode = Node<{ cultureId: string; no: number; status: PlateStatus; caption: LineageNodeCaption }, 'plate'>;
 type FlowNode = StockNode | PlateNode;
 /** An edge carries the record of the operation that drew it, so clicking it opens that record. */
 type FlowEdge = Edge<{ logId: string | null }>;
@@ -33,11 +34,11 @@ function StockCard({ data, selected }: NodeProps<StockNode>) {
   return (
     <div className={`cell-graph-node ${selected ? 'is-selected' : ''}`}>
       <Handle type="target" position={Position.Left} />
-      <strong title={n.label}>{n.label}</strong>
+      <strong title={data.caption.name}>{data.caption.name}</strong>
       <div className="cell-node-meta">
         {n.kind === 'lot' ? <TestTube size={12} aria-hidden /> : <FlaskConical size={12} aria-hidden />}
         <span aria-hidden className={`cell-status-dot status-${n.status}`} />
-        <span className="cell-node-status" title={data.status}>{data.status}</span>
+        <span className="cell-node-status" title={data.caption.status}>{data.caption.status}</span>
         {!!n.protocolChangedRecords && (
           <span className="cell-node-sop" title={`프로토콜 단계를 바꿔 수행한 기록 ${n.protocolChangedRecords}건`}>
             SOP 변경 {n.protocolChangedRecords}
@@ -68,8 +69,8 @@ function PlateCard({ data, selected }: NodeProps<PlateNode>) {
   return (
     <div className={`cell-graph-plate status-${data.status} ${selected ? 'is-selected' : ''}`}>
       <Handle type="target" position={Position.Left} />
-      <strong>plate {data.no}</strong>
-      <span>{PLATE_STATUS_LABELS[data.status]}</span>
+      <strong>{data.caption.shortName}</strong>
+      <span>{data.caption.status}</span>
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -201,6 +202,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
     });
   };
   const visible = useMemo(() => graph.nodes.filter((n) => !hideEnded || n.kind === 'lot' || n.status === 'active'), [graph, hideEnded]);
+  const landmarkIds = useMemo(() => lineageLandmarkIds(visible.map((node) => node.id), graph.edges), [visible, graph.edges]);
   const multiPlate = useMemo(
     () => new Map(cultures.filter((c) => c.plates.length > 1).map((c) => [c.id, c.plates])),
     [cultures],
@@ -271,7 +273,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
           position: positions.get(work.id)!,
           data: {
             work,
-            status,
+            caption: { name: work.label, status },
             detail,
             plates: multiPlate.get(work.id)?.length ?? 1,
             expanded: expanded.has(work.id),
@@ -279,17 +281,20 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
           },
         };
       }),
-      ...plateNodes.map(
-        (p): PlateNode => ({
+      ...plateNodes.map((p): PlateNode => {
+        const shortName = `plate ${p.plate.no}`;
+        const name = `${culturesById.get(p.cultureId)!.label} · ${shortName}`;
+        const status = PLATE_STATUS_LABELS[p.plate.status];
+        return {
           id: p.id,
           type: 'plate',
           ...NODE_SIZE.plate,
-          ariaLabel: `${culturesById.get(p.cultureId)?.label} · plate ${p.plate.no} · ${PLATE_STATUS_LABELS[p.plate.status]}`,
+          ariaLabel: `${name} · ${status}`,
           selected: p.id === selectedCanvasId,
           position: positions.get(p.id)!,
-          data: { cultureId: p.cultureId, no: p.plate.no, status: p.plate.status },
-        }),
-      ),
+          data: { cultureId: p.cultureId, no: p.plate.no, status: p.plate.status, caption: { name, shortName, status } },
+        };
+      }),
     ],
     [visible, plateNodes, lotsById, culturesById, selectedCanvasId, positions, multiPlate, expanded, toggle],
   );
@@ -384,7 +389,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
           nodeTypes={nodeTypes}
           id={graphId}
           headingId={graphHeadingId}
-          selectionLabel={selectedLabel && (plateId && selectedCanvasId === plateId ? `${selectedLabel} · plate ${selectedPlate}` : selectedLabel)}
+          landmarkIds={landmarkIds}
           hiddenSelection={hiddenSelection ? selectedLabel : undefined}
           emptyMessage={graphData && !nodes.length
             ? graph.nodes.length ? '표시할 배양이 없습니다. 종료된 배양 숨기기를 해제하세요.' : 'stock 또는 배양을 입고하여 계보를 시작하세요.'

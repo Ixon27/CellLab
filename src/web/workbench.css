@@ -80,12 +80,6 @@
 .workbench-save[data-state='saved'] i {
   background: var(--pr-success);
 }
-.workbench-save[data-state='failed'] {
-  color: var(--pr-danger);
-}
-.workbench-save[data-state='failed'] i {
-  background: var(--pr-danger);
-}
 
 /* Keep workflow navigation in view above the solid reading surface. */
 .workbench-steps {
@@ -101,6 +95,25 @@
   box-shadow:
     inset 0 0 0 1px var(--pr-line),
     var(--pr-shadow-card);
+}
+.workbench-step-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--pr-danger-soft);
+  color: var(--pr-danger);
+  font-size: 12px;
+}
+.workbench-step-notice > span {
+  flex: 1 1 11rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workbench-step-notice > button {
+  flex-shrink: 0;
 }
 .workbench-step-links {
   display: grid;

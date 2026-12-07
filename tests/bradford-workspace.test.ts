@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeBradford, type BradfordData } from '../src/shared/bradford';
 import { bradfordHandoff, movePlateFocus } from '../src/web/components/bradford-workspace';
+import { bradfordFieldErrors, bradfordSaveFields } from '../src/web/components/bradford-save';
 
 const loading = { proteinUg: 1, finalUl: 20, sampleBufferX: 4 };
 const data: BradfordData = {
@@ -34,6 +35,32 @@ describe('Bradford에서 Western 전달', () => {
     expect(preview.usable).toEqual([]);
     expect(preview.chosen).toEqual([]);
     expect(preview.rows[1].warnings).toEqual(['표준 범위 미만']);
+  });
+});
+
+describe('Bradford 자동 저장', () => {
+  const saved = { assay: { title: '원본', performed_at: '2026-11-10', protocol_id: null }, data };
+
+  it.each([' ', '가'.repeat(201)])('유효하지 않은 제목은 요청하지 않고 올바른 날짜와 데이터만 저장한다', (title) => {
+    const invalid = { ...saved, assay: { ...saved.assay, title } };
+    expect(bradfordFieldErrors(invalid.assay).title).toMatch(/실험 제목/);
+    expect(bradfordSaveFields(invalid, saved)).toBeNull();
+
+    const edited = { ...invalid, assay: { ...invalid.assay, performed_at: '2026-11-11' }, data: { ...data, notes: '저장할 메모' } };
+    const partial = bradfordSaveFields(edited, saved);
+    expect(partial).toEqual({ performedAt: '2026-11-11', data: edited.data });
+    const acknowledged = { assay: { ...saved.assay, performed_at: '2026-11-11' }, data: edited.data };
+    expect(bradfordSaveFields({ ...edited, assay: { ...edited.assay, title: '  수정한 제목  ' } }, acknowledged))
+      .toEqual({ title: '수정한 제목' });
+  });
+
+  it('날짜를 비워도 수정한 제목을 저장하고, 실험일을 재입력하면 날짜만 저장한다', () => {
+    const draft = { ...saved, assay: { ...saved.assay, title: '새 제목', performed_at: '' } };
+    expect(bradfordFieldErrors(draft.assay).date).toBe('실험일을 선택하세요.');
+    expect(bradfordSaveFields(draft, saved)).toEqual({ title: '새 제목' });
+    const acknowledged = { ...saved, assay: { ...saved.assay, title: '새 제목' } };
+    expect(bradfordSaveFields({ ...draft, assay: { ...draft.assay, performed_at: '2026-11-12' } }, acknowledged))
+      .toEqual({ performedAt: '2026-11-12' });
   });
 });
 

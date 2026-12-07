@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readDraftNumber } from '../src/web/components/DraftNumber';
+import { concentrationText } from '../src/web/components/concentration-text';
 
 describe('기록용 숫자 입력', () => {
   it('필수 입력을 지워도 실제 0이 되지 않고, 선택 입력은 미기록으로 저장한다', () => {
@@ -17,5 +18,12 @@ describe('기록용 숫자 입력', () => {
     expect(readDraftNumber('11', { max: 10 }).error).toBeTruthy();
     expect(readDraftNumber('1.5', { integer: true }).error).toBeTruthy();
     expect(readDraftNumber('4', { validate: v => v === 4 ? '이미 사용한 값' : undefined }).error).toBe('이미 사용한 값');
+  });
+  it('농도 표시는 계산 오차 자릿수를 숨기지만 원래 편집값은 그대로 읽는다', () => {
+    const raw = 1.2999999999999998;
+    expect(concentrationText(raw)).toBe('1.3');
+    expect(readDraftNumber(String(raw), { min: 0 }).value).toBe(raw);
+    expect(concentrationText(0)).toBe('0');
+    expect(Number(concentrationText(1.23e-16))).toBe(1.23e-16);
   });
 });

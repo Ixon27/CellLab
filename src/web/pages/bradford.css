@@ -1,4 +1,15 @@
 /* Bradford workspace: the 96-well plate map, replicate chips and the curve layout. */
+.bf-title-field {
+  flex: 1 1 220px;
+  min-width: min(220px, 100%);
+}
+.bf-title-field > input {
+  width: 100%;
+}
+.bf-title-field > input[aria-invalid='true'] {
+  border-color: var(--pr-danger);
+}
+
 /* Plate map */
 .bf-map {
   display: grid;

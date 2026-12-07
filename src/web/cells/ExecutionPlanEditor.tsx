@@ -12,6 +12,9 @@ const sourceLabels: Record<PlanSource['kind'], string> = {
   lab: '실험실',
   manufacturer: '제조사',
 };
+function conditionName(condition: PlanCondition, index: number): string {
+  return condition.label.trim() || `조건 ${index + 1}`;
+}
 function emptyPlan(): CultureExecutionPlan {
   return {
     version: 1,
@@ -43,7 +46,7 @@ export function ExecutionPlanEditor({
     if (plan) condition(index, { sources: plan.conditions[index].sources.map((s, i) => (i === si ? { ...s, ...patch } : s)) });
   }
   return (
-    <section className="grid gap-3 rounded-xl border border-line p-4">
+    <section className="grid min-w-0 gap-3 rounded-xl border border-line p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">실행 조건 · 근거 · 단계별 기록</h3>
         {!plan ? (
@@ -72,8 +75,9 @@ export function ExecutionPlanEditor({
               onChange={(e) => onChange({ ...plan, summary: e.target.value })}
             />
           </label>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
+          <div className="min-w-0 overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent"
+            role="region" aria-label="실행 조건 비교표" tabIndex={plan.conditions.length ? 0 : undefined}>
+            <table className="w-full min-w-[36rem] text-left text-sm wrap-anywhere">
               <thead>
                 <tr className="border-b border-line">
                   <th className="p-2">현재 조건</th>
@@ -82,13 +86,13 @@ export function ExecutionPlanEditor({
                 </tr>
               </thead>
               <tbody>
-                {plan.conditions.map((c) => (
+                {plan.conditions.map((c, index) => (
                   <tr key={c.id} className="border-b border-line align-top">
-                    <td className="p-2">
-                      <div className="font-medium">{c.label}</div>
+                    <th scope="row" className="p-2 font-normal">
+                      <div className="font-medium">{conditionName(c, index)}</div>
                       <div className="whitespace-pre-wrap">{c.value || '미정'}</div>
                       {c.note && <p className="mt-1 text-xs text-fg-muted whitespace-pre-wrap">{c.note}</p>}
-                    </td>
+                    </th>
                     <td className="p-2">
                       {PLAN_STATUS_LABELS[c.status]}
                       <div className="mt-1 text-xs text-fg-muted">
@@ -126,8 +130,8 @@ export function ExecutionPlanEditor({
             <summary className="cursor-pointer font-medium text-sm">조건·출처 편집</summary>
             <div className="mt-4 grid gap-4">
               {plan.conditions.map((c, index) => (
-                <fieldset key={c.id} className="grid gap-3 rounded-lg bg-sunken p-3">
-                  <legend className="text-sm font-medium">조건 {index + 1}</legend>
+                <fieldset key={c.id} className="grid min-w-0 gap-3 rounded-lg bg-sunken p-3">
+                  <legend className="max-w-full text-sm font-medium wrap-anywhere">{conditionName(c, index)}</legend>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="grid gap-1 text-sm">
                       항목 이름

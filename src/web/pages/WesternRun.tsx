@@ -41,6 +41,7 @@ import { api } from '../api';
 import { btnCls, Dialog, Field, iconBtnCls, inputCls, primaryBtnCls, smallBtnCls, smallGhostBtnCls, smallIconBtnCls, solidDangerBtnCls } from '../components/Dialog';
 import { DraftNumber } from '../components/DraftNumber';
 import { flagLabels } from '../components/bradford-workspace';
+import { concentrationText } from '../components/concentration-text';
 import { OptionCombobox } from '../components/OptionCombobox';
 import { StepTimer } from '../components/StepTimer';
 import { useCopy, useToast } from '../components/Toast';
@@ -107,7 +108,7 @@ function recordLaneChanges(versions: number[], before: WesternData, after: Weste
 }
 const positiveNumber = (n: number | null) => n !== null && n > 0 ? undefined : '0보다 큰 값을 입력하세요.';
 const bufferNumber = (n: number | null) => n !== null && n > 1 ? undefined : '1보다 큰 값을 입력하세요.';
-const concentrationLabel = (n: number | null) => n === null ? '농도 미정' : `${Number(n.toPrecision(6))} µg/µL`;
+const concentrationLabel = (n: number | null) => n === null ? '농도 미정' : `${concentrationText(n)} µg/µL`;
 
 function laneOptions(samples: WesternData['samples']) {
   const counts = new Map<string, number>();
@@ -184,7 +185,7 @@ export function WesternRun({ id }: { id: string }) {
           });
         } catch (e) {
           if (revision.current !== version) continue;
-          setSaveError(e instanceof Error ? e.message : '변경 사항을 저장하지 못했습니다.');
+          setSaveError(e instanceof Error && e.message ? e.message : '변경 사항을 저장하지 못했습니다.');
           setSaveState('failed');
           return false;
         }
@@ -384,7 +385,7 @@ export function WesternRun({ id }: { id: string }) {
             })
           }
         />
-        <SaveStatus state={saveState} />
+        {!saveError && <SaveStatus state={saveState} />}
         <WorkflowProtocol choices={protocols} value={view.run.protocol_id}
           onChange={protocolId => change(v => { v.run.protocol_id = protocolId; })} />
         <select
@@ -417,17 +418,13 @@ export function WesternRun({ id }: { id: string }) {
           마크다운 복사
         </button>
       </header>
-      {saveError && (
-        <div className="wr-save-error" role="alert">
-          <TriangleAlert size={15} aria-hidden />
-          <span>저장하지 못했습니다. {saveError}</span>
-          <button type="button" className={smallBtnCls} disabled={saveState === 'saving'} onClick={() => void saveNow()}>
-            저장 다시 시도
-          </button>
-        </div>
-      )}
 
-      <StepRail steps={steps} label="Western 단계" />
+      <StepRail steps={steps} label="Western 단계" notice={saveError ? {
+        message: `저장 실패 · ${saveError}`,
+        actionLabel: '저장 다시 시도',
+        onAction: () => void saveNow(),
+        busy: saveState === 'saving',
+      } : undefined} />
 
       <StepSection id="wr-gel" n={1} title="겔 조성">
         <div className="wr-row">
@@ -648,6 +645,7 @@ export function WesternRun({ id }: { id: string }) {
                       </td>
                       <td className="num">
                         <DraftNumber aria-label="원액 농도" min={0} max={1e9} step="any" nullable
+                          formatDisplay={concentrationText}
                           className={`${inputCls} w-24 text-right`} value={s.concUgPerUl}
                           onCommit={(n) => data((x) => { x.samples[i].concUgPerUl = n; })} />
                       </td>

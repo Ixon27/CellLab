@@ -71,29 +71,34 @@ export function referenceVesselProduct(id: string): VesselProduct | null {
   return REFERENCE_VESSEL_PRODUCTS.find((p) => p.id === id) ?? null;
 }
 
-const fail = (message: string): never => {
+export class ProductInputError extends Error {
+  constructor(readonly field: string, message: string) { super(message); }
+}
+
+const fail = (message: string, key?: string): never => {
+  if (key) throw new ProductInputError(key, message);
   throw new Error(message);
 };
-function str(raw: unknown, field: string, max: number, required = false): string {
+function str(raw: unknown, field: string, max: number, required = false, key?: string): string {
   if (raw === undefined || raw === null) raw = '';
-  if (typeof raw !== 'string') return fail(`${field} 값이 올바르지 않습니다`);
+  if (typeof raw !== 'string') return fail(`${field} 값이 올바르지 않습니다`, key);
   const v = raw.trim();
-  if (required && !v) return fail(`${field}을(를) 입력하세요`);
-  if (v.length > max) return fail(`${field}은(는) ${max}자 이하여야 합니다`);
+  if (required && !v) return fail(`${field}을(를) 입력하세요`, key);
+  if (v.length > max) return fail(`${field}은(는) ${max}자 이하여야 합니다`, key);
   return v;
 }
-function optPositive(raw: unknown, field: string, max: number): number | null {
+function optPositive(raw: unknown, field: string, max: number, key: string): number | null {
   if (raw === undefined || raw === null || raw === '') return null;
-  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0 || raw > max) return fail(`${field}은(는) 0보다 크고 ${max} 이하인 숫자여야 합니다`);
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0 || raw > max) return fail(`${field}은(는) 0보다 크고 ${max} 이하인 숫자여야 합니다`, key);
   return raw;
 }
 function optUrl(raw: unknown): string | null {
-  const v = str(raw, 'URL', 2000);
+  const v = str(raw, 'URL', 2000, false, 'url');
   if (!v) return null;
   try {
-    if (!['http:', 'https:'].includes(new URL(v).protocol)) return fail('URL은 http(s) 주소여야 합니다');
+    if (!['http:', 'https:'].includes(new URL(v).protocol)) return fail('URL은 http(s) 주소여야 합니다', 'url');
   } catch {
-    return fail('URL은 http(s) 주소여야 합니다');
+    return fail('URL은 http(s) 주소여야 합니다', 'url');
   }
   return v;
 }
@@ -102,26 +107,26 @@ export function validateVesselProductInput(raw: unknown): VesselProductInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fail('용기 제품 형식이 올바르지 않습니다');
   const r = raw as Record<string, unknown>;
   const surface = r.surfaceTreatment ?? 'unknown';
-  if (surface !== 'treated' && surface !== 'untreated' && surface !== 'unknown') return fail('표면 처리 값이 올바르지 않습니다');
+  if (surface !== 'treated' && surface !== 'untreated' && surface !== 'unknown') return fail('표면 처리 값이 올바르지 않습니다', 'surfaceTreatment');
   const specStatus = r.specStatus ?? 'reference';
-  if (specStatus !== 'reference' && specStatus !== 'product_confirmed') return fail('사양 확인 상태가 올바르지 않습니다');
+  if (specStatus !== 'reference' && specStatus !== 'product_confirmed') return fail('사양 확인 상태가 올바르지 않습니다', 'specStatus');
   const wells = r.wellsPerUnit ?? 1;
-  if (typeof wells !== 'number' || !Number.isInteger(wells) || wells < 1 || wells > 1536) return fail('용기당 well 수는 1–1536 정수여야 합니다');
-  const areaCm2PerWell = optPositive(r.areaCm2PerWell, 'well당 면적(cm²)', 10000);
-  const mediumMinMlPerWell = optPositive(r.mediumMinMlPerWell, '권장 배지 최소 부피(mL/well)', 1000);
-  const mediumMaxMlPerWell = optPositive(r.mediumMaxMlPerWell, '권장 배지 최대 부피(mL/well)', 1000);
+  if (typeof wells !== 'number' || !Number.isInteger(wells) || wells < 1 || wells > 1536) return fail('용기당 well 수는 1–1536 정수여야 합니다', 'wellsPerUnit');
+  const areaCm2PerWell = optPositive(r.areaCm2PerWell, 'well당 면적(cm²)', 10000, 'areaCm2PerWell');
+  const mediumMinMlPerWell = optPositive(r.mediumMinMlPerWell, '권장 배지 최소 부피(mL/well)', 1000, 'mediumMinMlPerWell');
+  const mediumMaxMlPerWell = optPositive(r.mediumMaxMlPerWell, '권장 배지 최대 부피(mL/well)', 1000, 'mediumMaxMlPerWell');
   if (mediumMinMlPerWell !== null && mediumMaxMlPerWell !== null && mediumMinMlPerWell > mediumMaxMlPerWell)
-    return fail('권장 배지 최소 부피가 최대 부피보다 클 수 없습니다');
-  const sourceLabel = str(r.sourceLabel, '출처', 300);
+    return fail('권장 배지 최소 부피가 최대 부피보다 클 수 없습니다', 'mediumMaxMlPerWell');
+  const sourceLabel = str(r.sourceLabel, '출처', 300, false, 'sourceLabel');
   if ((mediumMinMlPerWell !== null || mediumMaxMlPerWell !== null) && !sourceLabel)
-    return fail('권장 배지 부피를 입력하려면 출처를 적어야 합니다');
+    return fail('권장 배지 부피를 입력하려면 출처를 적어야 합니다', 'sourceLabel');
   if (specStatus === 'product_confirmed' && (areaCm2PerWell === null || !sourceLabel))
-    return fail('제품 사양 확인으로 저장하려면 well당 면적과 출처가 필요합니다');
+    return fail('제품 사양 확인으로 저장하려면 well당 면적과 출처가 필요합니다', areaCm2PerWell === null ? 'areaCm2PerWell' : 'sourceLabel');
   return {
-    label: str(r.label, '이름', 120, true),
-    format: str(r.format, '형식', 80, true),
-    manufacturer: str(r.manufacturer, '제조사', 120),
-    catalogNo: str(r.catalogNo, '카탈로그 번호', 120),
+    label: str(r.label, '이름', 120, true, 'label'),
+    format: str(r.format, '형식', 80, true, 'format'),
+    manufacturer: str(r.manufacturer, '제조사', 120, false, 'manufacturer'),
+    catalogNo: str(r.catalogNo, '카탈로그 번호', 120, false, 'catalogNo'),
     surfaceTreatment: surface,
     wellsPerUnit: wells,
     areaCm2PerWell,
@@ -220,35 +225,37 @@ export type MediumProductSnapshot = Omit<MediumProduct, 'createdAt' | 'updatedAt
 
 export function validateIngredients(raw: unknown): ProductIngredient[] {
   if (!Array.isArray(raw) || raw.length > 30) return fail('성분은 30개 이하의 목록이어야 합니다');
-  return raw.map((item) => {
+  return raw.map((item, index) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return fail('성분 형식이 올바르지 않습니다');
     const i = item as Record<string, unknown>;
-    if (typeof i.value !== 'number' || !Number.isFinite(i.value) || i.value <= 0) return fail('성분 농도는 0보다 큰 숫자여야 합니다');
-    return { label: str(i.label, '성분 이름', 300, true), value: i.value, unit: str(i.unit, '농도 단위', 100, true) };
+    const key = `ingredients.${index}`;
+    const label = str(i.label, '성분 이름', 300, true, `${key}.label`);
+    if (typeof i.value !== 'number' || !Number.isFinite(i.value) || i.value <= 0) return fail('성분 농도는 0보다 큰 숫자여야 합니다', `${key}.value`);
+    return { label, value: i.value, unit: str(i.unit, '농도 단위', 100, true, `${key}.unit`) };
   });
 }
 
 export function validateMediumProductInput(raw: unknown): MediumProductInput {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fail('배지·시약 제품 형식이 올바르지 않습니다');
   const r = raw as Record<string, unknown>;
-  if (typeof r.kind !== 'string' || !(MEDIUM_PRODUCT_KINDS as readonly string[]).includes(r.kind)) return fail('제품 분류가 올바르지 않습니다');
+  if (typeof r.kind !== 'string' || !(MEDIUM_PRODUCT_KINDS as readonly string[]).includes(r.kind)) return fail('제품 분류가 올바르지 않습니다', 'kind');
   const ingredients = validateIngredients(r.ingredients ?? []);
   const ingredientsConfirmed = r.ingredientsConfirmed ?? false;
-  if (typeof ingredientsConfirmed !== 'boolean') return fail('농도 확인 값이 올바르지 않습니다');
-  if (ingredientsConfirmed && ingredients.length === 0) return fail('농도를 확인함으로 저장하려면 성분을 1개 이상 입력하세요');
+  if (typeof ingredientsConfirmed !== 'boolean') return fail('농도 확인 값이 올바르지 않습니다', 'ingredientsConfirmed');
+  if (ingredientsConfirmed && ingredients.length === 0) return fail('농도를 확인함으로 저장하려면 성분을 1개 이상 입력하세요', 'ingredientsConfirmed');
   const strength = r.strengthX ?? null;
   if (strength !== null && (typeof strength !== 'number' || !Number.isFinite(strength) || strength < 1 || strength > MAX_FREEZING_MEDIUM_X))
-    return fail(`동결 배지 농도는 1–${MAX_FREEZING_MEDIUM_X}X입니다`);
+    return fail(`동결 배지 농도는 1–${MAX_FREEZING_MEDIUM_X}X입니다`, 'strengthX');
   return {
     kind: r.kind as MediumProductKind,
-    label: str(r.label, '제품 이름', 200, true),
-    manufacturer: str(r.manufacturer, '제조사', 120),
-    catalogNo: str(r.catalogNo, '카탈로그 번호', 120),
-    lotNo: str(r.lotNo, 'Lot 번호', 120),
+    label: str(r.label, '제품 이름', 200, true, 'label'),
+    manufacturer: str(r.manufacturer, '제조사', 120, false, 'manufacturer'),
+    catalogNo: str(r.catalogNo, '카탈로그 번호', 120, false, 'catalogNo'),
+    lotNo: str(r.lotNo, 'Lot 번호', 120, false, 'lotNo'),
     ingredients,
     ingredientsConfirmed,
     strengthX: r.kind === 'freezing_medium' ? strength : null,
-    sourceLabel: str(r.sourceLabel, '출처', 300),
+    sourceLabel: str(r.sourceLabel, '출처', 300, false, 'sourceLabel'),
     url: optUrl(r.url),
   };
 }
