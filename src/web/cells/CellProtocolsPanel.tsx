@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'wouter';
 import { useSearch } from 'wouter/use-browser-location';
 import { FileText, Folder, ListChecks, Plus } from 'lucide-react';
@@ -14,6 +14,8 @@ import { ProtocolDocumentEditor } from '../components/ProtocolDocumentEditor';
 import { ProtocolOrigin } from '../components/ProtocolPreview';
 import { useCopy, useToast } from '../components/Toast';
 import type { ProtocolDocument, ProtocolSummary } from '../pages/Protocols';
+import { requestEditTransition, usePendingEdit } from '../state/edit-transition';
+import { useApiResource } from '../state/useApiResource';
 import { fillProtocol, useCellProtocols } from './cell-protocols';
 import { CulturePlanGuide, MediumCalculator } from './CulturePlanGuide';
 import { cellDetailHref } from './detail-location';
@@ -42,28 +44,25 @@ export function CellProtocolsPanel({
 }) {
   const { items, error, reload } = useCellProtocols(line.id);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const dirty = useRef(false);
   const active = profiles.find((p) => p.isActive) ?? null;
   const current = selected ?? (items?.[0]?.id ?? PLAN);
   const protocol = items?.find((p) => p.id === current) ?? null;
-  const select = useCallback(
-    (next: string, edit = false) => {
-      if (dirty.current && !window.confirm('저장하지 않은 편집 내용이 있습니다. 버리고 이동할까요?')) return;
-      dirty.current = false;
-      setEditingId(edit ? next : null);
-      onSelect(next);
-    },
-    [onSelect],
-  );
-  async function created(doc: ProtocolDocument) {
+  function select(next: string, edit = false) {
+    setEditingId(edit ? next : null);
+    onSelect(next);
+  }
+  function requestSelect(next: string) {
+    if (next !== current) requestEditTransition(() => select(next));
+  }
+  async function openAfterReload(id: string, edit: boolean) {
+    const from = window.location.href;
     await reload();
-    onChanged();
-    select(doc.id, true);
+    if (window.location.href === from) select(id, edit);
   }
   return (
     <div className="cell-protocols">
       <nav className="cell-protocols-nav" aria-label="프로토콜 폴더">
-        <button className="cell-protocols-item is-plan" aria-current={current === PLAN} onClick={() => select(PLAN)}>
+        <button className="cell-protocols-item is-plan" aria-current={current === PLAN} onClick={() => requestSelect(PLAN)}>
           <ListChecks size={14} aria-hidden /> 실행 계획 · 조건
         </button>
         {PROTOCOL_FOLDERS.map((folder) => {
@@ -77,16 +76,21 @@ export function CellProtocolsPanel({
                   className={smallIconBtnCls}
                   title={`${PROTOCOL_FOLDER_LABELS[folder]}에 새 프로토콜`}
                   aria-label={`${PROTOCOL_FOLDER_LABELS[folder]}에 새 프로토콜`}
-                  onClick={() => select(`${NEW_PREFIX}${folder}`)}
+                  onClick={() => requestSelect(`${NEW_PREFIX}${folder}`)}
                 >
                   <Plus size={13} />
                 </button>
               </div>
               {inFolder.map((p) => (
-                <button key={p.id} className="cell-protocols-item" aria-current={current === p.id} onClick={() => select(p.id)}>
+                <button key={p.id} className="cell-protocols-item" aria-current={current === p.id} onClick={() => requestSelect(p.id)}>
                   <FileText size={13} aria-hidden className="shrink-0 opacity-60" />
-                  <span className="min-w-0 truncate">{p.title}</span>
-                  <small>{p.status === 'confirmed' ? '확정' : '초안'}</small>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{p.title}</span>
+                    <span className="cell-protocols-item-meta">
+                      {p.copiedFrom ? '세포주용 사본' : '세포주 전용'}
+                      {' · '}<time dateTime={p.updatedAt}>{new Date(p.updatedAt).toLocaleDateString('ko-KR')}</time>
+                    </span>
+                  </span>
                 </button>
               ))}
               {items && !inFolder.length && <p className="cell-protocols-empty">비어 있음</p>}
@@ -103,12 +107,17 @@ export function CellProtocolsPanel({
             </button>
           </p>
         )}
-        {current === PLAN && <PlanOverview line={line} profiles={profiles} onOpenProtocol={(id, edit) => void reload().then(() => select(id, edit))} onChanged={onChanged} />}
+        {current === PLAN && <PlanOverview line={line} profiles={profiles} onOpenProtocol={(id, edit) => void openAfterReload(id, edit)} onChanged={onChanged} />}
         {current.startsWith(NEW_PREFIX) && (
           <NewProtocolForm
+            key={current}
             line={line}
             folder={current.slice(NEW_PREFIX.length) as ProtocolFolder}
-            onCreated={(doc) => void created(doc)}
+            onCreated={(doc, open) => {
+              onChanged();
+              if (open) void openAfterReload(doc.id, true);
+              else void reload();
+            }}
             onCancel={() => select(items?.[0]?.id ?? PLAN)}
           />
         )}
@@ -119,20 +128,15 @@ export function CellProtocolsPanel({
             profile={active}
             protocol={protocol}
             startEditing={editingId === protocol.id}
-            onDirty={(value) => {
-              dirty.current = value;
-            }}
             onSaved={async () => {
-              dirty.current = false;
               setEditingId(null);
               await reload();
               onChanged();
             }}
-            onDeleted={async () => {
-              dirty.current = false;
-              await reload();
+            onDeleted={() => {
+              select(PLAN);
               onChanged();
-              onSelect(PLAN);
+              void reload();
             }}
           />
         )}
@@ -149,7 +153,6 @@ function ProtocolPane({
   profile,
   protocol,
   startEditing,
-  onDirty,
   onSaved,
   onDeleted,
 }: {
@@ -157,39 +160,56 @@ function ProtocolPane({
   profile: ProfileDto | null;
   protocol: CellProtocolDto;
   startEditing: boolean;
-  onDirty(dirty: boolean): void;
   onSaved(): Promise<void>;
-  onDeleted(): Promise<void>;
+  onDeleted(): void;
 }) {
   const [editing, setEditing] = useState(startEditing);
   const [draft, setDraft] = useState({ title: protocol.title, version: protocol.version, status: protocol.status, body: protocol.bodyMd });
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const historyParams = new URLSearchParams({ history: '1', cellSearch: useSearch() });
   const toast = useToast();
-  const filled = fillProtocol(protocol.bodyMd, line, profile);
   const changed =
     draft.title !== protocol.title || draft.version !== protocol.version || draft.status !== protocol.status || draft.body !== protocol.bodyMd;
-  useEffect(() => onDirty(editing && changed), [editing, changed, onDirty]);
+  function discard() {
+    setSaveError('');
+    setEditing(false);
+  }
   function edit() {
     setDraft({ title: protocol.title, version: protocol.version, status: protocol.status, body: protocol.bodyMd });
+    setSaveError('');
     setEditing(true);
   }
   async function save() {
+    if (busy) return false;
+    if (!draft.title.trim()) {
+      setSaveError('제목을 입력하세요');
+      return false;
+    }
+    if (!changed) {
+      discard();
+      return true;
+    }
     setBusy(true);
+    setSaveError('');
     try {
       await api(`/api/protocols/${protocol.id}`, {
         method: 'PUT',
         json: { title: draft.title, version: draft.version, status: draft.status, bodyMd: draft.body },
       });
-      setEditing(false);
       await onSaved();
+      setEditing(false);
       toast('프로토콜을 저장했습니다');
+      return true;
     } catch (e) {
-      toast(e instanceof Error ? e.message : '저장하지 못했습니다', { tone: 'error' });
+      setSaveError(e instanceof Error ? e.message : '저장하지 못했습니다');
+      return false;
     } finally {
       setBusy(false);
     }
   }
+  const guard = usePendingEdit({ dirty: editing && changed, save, discard, label: protocol.title });
   async function move(folder: ProtocolFolder) {
     setBusy(true);
     try {
@@ -202,110 +222,79 @@ function ProtocolPane({
     }
   }
   async function remove() {
+    const from = window.location.href;
     setBusy(true);
     try {
       await api(`/api/protocols/${protocol.id}`, { method: 'DELETE' });
-      await onDeleted();
+      if (window.location.href === from) onDeleted();
       toast('프로토콜을 삭제했습니다');
     } catch (e) {
       toast(e instanceof Error ? e.message : '삭제하지 못했습니다', { tone: 'error' });
       setBusy(false);
     }
   }
+  const filled = editing ? null : fillProtocol(protocol.bodyMd, line, profile);
   return (
     <article className="space-y-4">
       <header className="flex flex-wrap items-start justify-between gap-3">
-        {editing ? (
-          <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[1fr_140px_110px]">
-            <input
-              aria-label="제목"
-              className={inputCls}
-              value={draft.title}
-              maxLength={200}
-              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-            />
-            <input
-              aria-label="버전"
-              placeholder="버전"
-              className={inputCls}
-              value={draft.version}
-              maxLength={120}
-              onChange={(e) => setDraft({ ...draft, version: e.target.value })}
-            />
-            <select
-              aria-label="상태"
-              className={inputCls}
-              value={draft.status}
-              onChange={(e) => setDraft({ ...draft, status: e.target.value as CellProtocolDto['status'] })}
-            >
-              <option value="draft">초안</option>
-              <option value="confirmed">확정</option>
-            </select>
-          </div>
-        ) : (
-          <div className="min-w-0">
-            <h2 className="cell-protocols-title">{protocol.title}</h2>
-            <p className="cell-protocols-meta">
-              {[
-                PROTOCOL_FOLDER_LABELS[protocol.folder],
-                protocol.version || '버전 없음',
-                protocol.status === 'confirmed' ? '확정' : '초안',
-                `수정 ${new Date(protocol.updatedAt).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })}`,
-                protocol.copiedFrom && `복사 원본: ${protocol.copiedFrom.title}`,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
-          </div>
-        )}
+        <div className="min-w-0">
+          <h2 className="cell-protocols-title wrap-anywhere">{protocol.title}</h2>
+          <p className="cell-protocols-meta">
+            {protocol.copiedFrom ? '세포주용 사본' : '세포주 전용 문서'}
+            {' · '}<time dateTime={protocol.updatedAt}>수정 {new Date(protocol.updatedAt).toLocaleDateString('ko-KR')}</time>
+            {' · '}{PROTOCOL_FOLDER_LABELS[protocol.folder]} · {protocol.version || '버전 없음'} · {protocol.status === 'confirmed' ? '확정' : '초안'}
+          </p>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
-          {editing ? (
+          {!editing && (
+            <select
+              aria-label="폴더 이동"
+              className={`${inputCls} w-auto max-w-full`}
+              value={protocol.folder}
+              disabled={busy}
+              onChange={(e) => void move(e.target.value as ProtocolFolder)}
+            >
+              {PROTOCOL_FOLDERS.map(f => <option key={f} value={f}>{PROTOCOL_FOLDER_LABELS[f]} 폴더</option>)}
+            </select>
+          )}
+          <Link className={btnCls} href={`/protocols/${protocol.id}?${historyParams}`}>이전 버전</Link>
+          {!editing && (
             <>
-              <button
-                className={btnCls}
-                disabled={busy}
-                onClick={() => {
-                  if (changed && !window.confirm('편집한 내용을 버릴까요?')) return;
-                  setEditing(false);
-                }}
-              >
-                취소
-              </button>
-              <button className={primaryBtnCls} disabled={busy || !draft.title.trim() || !changed} onClick={() => void save()}>
-                저장
-              </button>
-            </>
-          ) : (
-            <>
-              <select
-                aria-label="폴더 이동"
-                className={`${inputCls} w-auto`}
-                value={protocol.folder}
-                disabled={busy}
-                onChange={(e) => void move(e.target.value as ProtocolFolder)}
-              >
-                {PROTOCOL_FOLDERS.map((f) => (
-                  <option key={f} value={f}>
-                    {PROTOCOL_FOLDER_LABELS[f]} 폴더
-                  </option>
-                ))}
-              </select>
-              <Link className={btnCls} href={`/protocols/${protocol.id}`}>
-                이전 버전
-              </Link>
-              <button className={btnCls} disabled={busy} onClick={() => setDeleting(true)}>
-                삭제
-              </button>
-              <button className={primaryBtnCls} disabled={busy} onClick={edit}>
-                편집
-              </button>
+              <button className={btnCls} disabled={busy} onClick={() => setDeleting(true)}>삭제</button>
+              <button className={primaryBtnCls} disabled={busy} onClick={edit}>편집</button>
             </>
           )}
         </div>
       </header>
       {editing ? (
-        <ProtocolDocumentEditor value={draft.body} onChange={(body) => setDraft((d) => ({ ...d, body }))} cellLineId={line.id} />
-      ) : (
+        <div className="protocol-edit-workspace">
+          <fieldset disabled={busy} ref={node => { if (node) node.inert = busy; }} className="min-w-0 space-y-3">
+            <div className="cell-protocols-edit-fields">
+              <Field label="제목">
+                <input className={inputCls} value={draft.title} maxLength={200} onChange={e => setDraft(d => ({ ...d, title: e.target.value }))} />
+              </Field>
+              <Field label="버전">
+                <input className={inputCls} value={draft.version} maxLength={120} onChange={e => setDraft(d => ({ ...d, version: e.target.value }))} />
+              </Field>
+              <Field label="상태">
+                <select className={inputCls} value={draft.status}
+                  onChange={e => setDraft(d => ({ ...d, status: e.target.value as CellProtocolDto['status'] }))}>
+                  <option value="draft">초안</option>
+                  <option value="confirmed">확정</option>
+                </select>
+              </Field>
+            </div>
+            <ProtocolDocumentEditor value={draft.body} onChange={body => setDraft(d => ({ ...d, body }))} cellLineId={line.id} />
+          </fieldset>
+          <div className="protocol-edit-actions" role="group" aria-label="프로토콜 편집 동작">
+            {saveError && <p role="alert" className="text-sm text-danger">{saveError}</p>}
+            <button className={`${btnCls} ml-auto`} disabled={busy} onClick={() => guard(discard)}>취소</button>
+            <button className={primaryBtnCls} disabled={busy || !changed || !draft.title.trim()} onClick={() => void save()}>
+              {busy ? '저장하는 중…' : '저장'}
+            </button>
+          </div>
+        </div>
+      ) : filled && (
         <>
           {filled.missingFields.length > 0 && (
             <p className="text-xs text-warning">
@@ -356,94 +345,103 @@ function NewProtocolForm({
 }: {
   line: CellLineDto;
   folder: ProtocolFolder;
-  onCreated(doc: ProtocolDocument): void;
+  onCreated(doc: ProtocolDocument, open: boolean): void;
   onCancel(): void;
 }) {
   const [folder, setFolder] = useState(initialFolder);
   const [title, setTitle] = useState('');
   const [source, setSource] = useState('');
-  const [library, setLibrary] = useState<(ProtocolSummary & { cell_line_name: string | null })[]>([]);
+  const { data: library, error: libraryError, loading: libraryLoading, reload: reloadLibrary } =
+    useApiResource<(ProtocolSummary & { cell_line_name: string | null })[]>('/api/protocols?includeCell=1');
+  const [persisted, setPersisted] = useState(false);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
-  useEffect(() => setFolder(initialFolder), [initialFolder]);
-  useEffect(() => {
-    api<(ProtocolSummary & { cell_line_name: string | null })[]>('/api/protocols?includeCell=1')
-      .then(setLibrary)
-      .catch(() => setLibrary([]));
-  }, []);
-  async function create() {
+  async function create(open: boolean) {
+    if (busy || persisted) return false;
+    if (!source && !title.trim()) {
+      toast('제목을 입력하거나 복사할 문서를 선택하세요', { tone: 'error' });
+      return false;
+    }
     setBusy(true);
     try {
       const doc = await api<ProtocolDocument>(`/api/cell-lines/${line.id}/protocols`, {
         method: 'POST',
         json: { folder, title: title.trim(), sourceProtocolId: source || null },
       });
-      onCreated(doc);
+      setPersisted(true);
+      onCreated(doc, open);
+      return true;
     } catch (e) {
       toast(e instanceof Error ? e.message : '프로토콜을 만들지 못했습니다', { tone: 'error' });
+      return false;
+    } finally {
       setBusy(false);
     }
   }
-  const shared = library.filter((p) => !p.cell_line_name);
-  const others = library.filter((p) => p.cell_line_name);
+  const guard = usePendingEdit({
+    dirty: !persisted && (title !== '' || source !== '' || folder !== initialFolder),
+    save: () => create(false),
+    discard: () => {
+      setFolder(initialFolder);
+      setTitle('');
+      setSource('');
+    },
+    label: '새 세포주 프로토콜',
+  });
+  const shared = library?.filter(p => !p.provenance.cellLineId) ?? [];
+  const copies = library?.filter(p => p.provenance.cellLineId) ?? [];
   return (
     <form
       className="max-w-xl space-y-1"
       onSubmit={(e) => {
         e.preventDefault();
-        void create();
+        void create(true);
       }}
     >
       <h2 className="cell-protocols-title mb-3">새 프로토콜</h2>
-      <Field label="폴더">
-        <select className={inputCls} value={folder} onChange={(e) => setFolder(e.target.value as ProtocolFolder)}>
-          {PROTOCOL_FOLDERS.map((f) => (
-            <option key={f} value={f}>
-              {PROTOCOL_FOLDER_LABELS[f]}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field label="시작 내용">
-        <select className={inputCls} value={source} onChange={(e) => setSource(e.target.value)}>
-          <option value="">빈 문서</option>
-          {shared.length > 0 && (
-            <optgroup label="프로토콜 라이브러리에서 복사">
-              {shared.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {others.length > 0 && (
-            <optgroup label="다른 세포주의 프로토콜 복사">
-              {others.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.cell_line_name} · {p.title}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
-      </Field>
-      <Field label={source ? '제목 (비우면 원본 제목)' : '제목'}>
-        <input
-          className={inputCls}
-          value={title}
-          maxLength={200}
-          placeholder={`예: ${line.name} ${PROTOCOL_FOLDER_LABELS[folder]}`}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </Field>
-      <p className="pb-2 text-xs text-fg-muted">복사본은 이 세포주에만 속합니다. 원본은 바뀌지 않습니다.</p>
+      <fieldset disabled={busy || persisted} className="min-w-0">
+        <Field label="폴더">
+          <select className={inputCls} value={folder} onChange={e => setFolder(e.target.value as ProtocolFolder)}>
+            {PROTOCOL_FOLDERS.map(f => <option key={f} value={f}>{PROTOCOL_FOLDER_LABELS[f]}</option>)}
+          </select>
+        </Field>
+        <Field label="시작 내용">
+          <select className={inputCls} value={source} onChange={e => setSource(e.target.value)}>
+            <option value="">빈 문서</option>
+            {shared.length > 0 && (
+              <optgroup label="프로토콜 라이브러리에서 복사">
+                {shared.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+              </optgroup>
+            )}
+            {copies.length > 0 && (
+              <optgroup label="세포주 전용 문서 복사">
+                {copies.map(p => <option key={p.id} value={p.id}>{p.cell_line_name} · {p.title}</option>)}
+              </optgroup>
+            )}
+          </select>
+        </Field>
+        {libraryLoading && <p role="status" className="text-xs text-fg-muted">복사할 문서를 불러오는 중…</p>}
+        {libraryError && (
+          <p role="status" className="text-xs text-danger">
+            복사할 문서를 불러오지 못했습니다. <button type="button" className={btnCls} onClick={reloadLibrary}>다시 시도</button>
+          </p>
+        )}
+        <Field label={source ? '제목 (비우면 원본 제목)' : '제목'}>
+          <input
+            className={inputCls}
+            value={title}
+            maxLength={200}
+            placeholder={`예: ${line.name} ${PROTOCOL_FOLDER_LABELS[folder]}`}
+            onChange={e => setTitle(e.target.value)}
+          />
+        </Field>
+        <p className="pb-2 text-xs text-fg-muted">복사본은 이 세포주에만 속합니다. 원본은 바뀌지 않습니다.</p>
+      </fieldset>
       <div className="flex gap-2">
-        <button type="submit" className={primaryBtnCls} disabled={busy || (!source && !title.trim())}>
-          만들고 편집
+        <button type="submit" className={primaryBtnCls} disabled={busy || persisted || (!source && !title.trim())}>
+          {busy || persisted ? '만드는 중…' : '만들고 편집'}
         </button>
-        <button type="button" className={btnCls} onClick={onCancel}>
-          취소
-        </button>
+        <button type="button" className={btnCls} disabled={busy} onClick={() => guard(onCancel)}>취소</button>
       </div>
     </form>
   );

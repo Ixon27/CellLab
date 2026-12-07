@@ -1,17 +1,18 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import { Ellipsis, Pencil, Trash2, Undo2 } from 'lucide-react';
 import type { CellLineDto, CultureDto, LogDto, LotDto, ProfileDto } from '../../shared/cell-line';
 import { childCultureIds, END_STATUS_LABELS, END_STATUSES, FEED_MODE_LABELS, isEndStatus, type EndStatus } from '../../shared/culture-operations';
-import type { ProtocolFolder, ProtocolRunEdit } from '../../shared/protocol-run';
+import type { ProtocolFolder } from '../../shared/protocol-run';
 import { api } from '../api';
-import { Dialog, Field, inputCls, primaryBtnCls, smallIconBtnCls, solidDangerBtnCls } from '../components/Dialog';
-import { CellCounterFields, counterDraftFrom, counterResult, type CounterDraft } from '../components/CellCounterFields';
+import { Dialog, Field, ghostBtnCls, inputCls, primaryBtnCls, smallIconBtnCls, solidDangerBtnCls } from '../components/Dialog';
+import { CellCounterFields, counterDraftFrom, counterResult, type CounterDraft, type CounterResult } from '../components/CellCounterFields';
 import { useToast } from '../components/Toast';
 import { executionProfile } from './culture-plan-state';
 import { LogDialog } from './dialogs/CultureDialogs';
-import { FieldRow, FormError, isoFromInput, localInput, optionalNumber } from './operations/common';
-import { initialRunEdit, ProtocolRunSection } from './ProtocolRun';
-import './record-actions.css';
+import { FieldRow, FormError, isoFromInput, localInput, optionalNumber, RecordGuide, RecordIssue, RecordTarget, useRecordDraft, useRecordError } from './operations/common';
+import { ProtocolRunSection, useProtocolRunDraft } from './ProtocolRun';
+import { failedObservationPhotos, rememberObservationPhotos, subscribeObservationPhotos } from './operations/record-drafts';
+import { requestEditTransition } from '../state/edit-transition';
 
 /** Everything on the lineage workspace a record action needs to explain and carry out its consequences. */
 export interface LineageWorkspace {
@@ -110,6 +111,7 @@ export function RecordActions({ log, ws, onChanged }: { log: LogDto; ws: Lineage
   const removeItem = useRef<HTMLButtonElement>(null);
   const openOnLast = useRef(false);
   const culture = ws.cultures.find((c) => c.id === log.cultureId);
+  const failedCount = useSyncExternalStore(subscribeObservationPhotos, () => failedObservationPhotos(log.id).length);
   const actionLabel = `${culture ? `${culture.label} · ` : ''}${recordActionTime.format(Date.parse(log.at))} · ${recordTitle(log)} 기록 더 보기`;
 
   useEffect(() => {
@@ -169,6 +171,7 @@ export function RecordActions({ log, ws, onChanged }: { log: LogDto; ws: Lineage
     if (!confirm(log.operation ? undoMessage(log, ws) : '이 기록을 삭제할까요?')) return;
     try {
       await api(`/api/logs/${log.id}`, { method: 'DELETE' });
+      rememberObservationPhotos(log.id, []);
       onChanged();
     } catch (e) {
       toast((e as Error).message, { tone: 'error' });
@@ -194,7 +197,7 @@ export function RecordActions({ log, ws, onChanged }: { log: LogDto; ws: Lineage
         >
           <Ellipsis size={16} aria-hidden />
         </button>
-        {dialog === 'edit' && culture && log.operation && <OperationLogDialog log={log} culture={culture} ws={ws} onClose={close} onSaved={onChanged} />}
+        {dialog === 'edit' && culture && log.operation && <OperationLogDialog key={log.id} log={log} culture={culture} ws={ws} onClose={close} onSaved={onChanged} />}
         {dialog === 'edit' && culture && !log.operation && (
           <LogDialog line={ws.line} profiles={ws.profiles} culture={culture} initialLog={log} onClose={close} onSaved={onChanged} />
         )}
@@ -214,15 +217,16 @@ export function RecordActions({ log, ws, onChanged }: { log: LogDto; ws: Lineage
         <button
           ref={editItem}
           type="button"
+          aria-label={failedCount ? `사진 ${failedCount}장 이어 올리기` : undefined}
           role="menuitem"
           tabIndex={-1}
           className={`${menuItemCls} text-fg hover:bg-hover focus-visible:bg-hover`}
           onClick={() => {
             closeMenu();
-            setDialog('edit');
+            requestEditTransition(() => setDialog('edit'));
           }}
         >
-          <Pencil size={14} aria-hidden /> 수정
+          <Pencil size={14} aria-hidden /> 수정{failedCount > 0 && ` · 사진 ${failedCount}장 이어 올리기`}
         </button>
         <div role="separator" className="my-1 border-t border-line" />
         <button
@@ -240,7 +244,7 @@ export function RecordActions({ log, ws, onChanged }: { log: LogDto; ws: Lineage
           }
           onClick={() => {
             closeMenu();
-            void remove();
+            requestEditTransition(() => { void remove(); });
           }}
         >
           {log.operation ? <Undo2 size={14} aria-hidden /> : <Trash2 size={14} aria-hidden />}
@@ -277,21 +281,30 @@ export function OperationLogDialog({
   const [confluency, setConfluency] = useState(String(log.confluencyPct ?? ''));
   const [totalCells, setTotalCells] = useState(String(log.totalCells ?? ''));
   const [counter, setCounter] = useState<CounterDraft>(() => counterDraftFrom(log));
-  const [protocolRun, setProtocolRun] = useState<ProtocolRunEdit>(() => initialRunEdit(log.protocolRun));
+  const protocol = useProtocolRunDraft(log.protocolRun);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const formId = useId();
+  const { root, error, clearError, showError, validate } = useRecordError();
+  const draft = useRecordDraft({ at, note, endStatus, reagent, ratio, confluency, totalCells, counter }, save, `${culture.label} · ${operationLabel(log)} 기록 수정`, undefined, protocol.dirty);
   const profile = executionProfile(ws.profiles, culture).profile ?? ws.profiles.find((p) => p.isActive) ?? null;
   const lot = ws.lots.find((l) => l.id === (op === 'thaw' ? log.thaw?.lotId : log.extra.frozenLotId));
   const children = childCultureIds(log.extra)
     .map((id) => ws.cultures.find((c) => c.id === id)?.label)
     .filter(Boolean);
   async function save() {
-    setBusy(true);
-    setError(null);
+    if (busy) return false;
+    clearError();
     try {
-      const body: Record<string, unknown> = { at: isoFromInput(at), note, protocolRun };
+      validate();
+      setBusy(true);
+      const body: Record<string, unknown> = { at: isoFromInput(at), note, protocolRun: protocol.value };
       if (op === 'passage' || op === 'freeze') {
-        const counted = counterResult(counter);
+        let counted: CounterResult | null;
+        try {
+          counted = counterResult(counter);
+        } catch (e) {
+          throw new RecordIssue((e as Error).message, '.cell-counter input');
+        }
         Object.assign(body, {
           confluencyPct: optionalNumber(confluency, '덮임률'),
           cellsPerMl: counted?.liveCellsPerMl ?? null,
@@ -304,10 +317,13 @@ export function OperationLogDialog({
       if (op === 'freeze') body.dissociationReagent = reagent;
       if (op === 'end') body.endStatus = endStatus;
       await api(`/api/logs/${log.id}`, { method: 'PUT', json: body });
+      draft.markSaved();
+      protocol.markSaved();
       onSaved();
-      onClose();
+      return true;
     } catch (e) {
-      setError((e as Error).message);
+      showError(e);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -316,15 +332,28 @@ export function OperationLogDialog({
     <Dialog
       title={`${operationLabel(log)} 기록 수정`}
       onClose={onClose}
+      onRequestClose={draft.guard}
+      dismissible={!busy}
       width={720}
-      footer={
-        <button className={primaryBtnCls} disabled={busy} onClick={() => void save()}>
-          {busy ? '저장 중…' : '저장'}
-        </button>
-      }
+      footer={(close) => (
+        <>
+          <button type="button" className={ghostBtnCls} disabled={busy} onClick={close}>취소</button>
+          <button type="submit" form={formId} className={primaryBtnCls} disabled={busy}>
+            {busy ? '저장 중…' : '저장'}
+          </button>
+        </>
+      )}
     >
-      <FormError>{error}</FormError>
-      <p className="mb-3 rounded-lg bg-sunken p-3 text-sm">
+      <form id={formId} ref={root} noValidate onSubmit={(event) => {
+        event.preventDefault();
+        void save().then((saved) => { if (saved) onClose(); });
+      }}>
+      <RecordTarget name={`${culture.label} · ${recordActionTime.format(Date.parse(log.at))}`} />
+      <fieldset disabled={busy} className="contents">
+      <Field label={`${op === 'end' ? '종료' : OPERATION_LABELS[op]} 일시`}>
+        <input required type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} />
+      </Field>
+      <p className="mb-3 text-sm text-fg-muted">
         {op === 'thaw' &&
           `${lot?.label ?? '삭제된 stock'}에서 바이알 ${log.thaw?.vials ?? '(기록 없음)'}개 해동 → ${culture.label}. 용기·라벨·passage는 배양 정보 수정에서, 바이알 수는 stock 정보에서 고칩니다.`}
         {op === 'passage' && `${culture.label} → 새 배양 ${children.join(', ') || '(없음)'}. 일시를 고치면 새 배양의 시작 일시도 같이 바뀝니다.`}
@@ -334,7 +363,6 @@ export function OperationLogDialog({
         {op === 'end' &&
           `${culture.label}을(를) ${operationLabel(log)}(으)로 종료한 기록입니다. 일시·상태·메모를 고치면 배양의 종료 정보도 같이 바뀌고, 이 기록을 취소하면 배양이 다시 활성이 됩니다.`}
       </p>
-      <ProtocolRunSection line={ws.line} profile={profile} folder={OPERATION_FOLDERS[op]} value={protocolRun} onChange={setProtocolRun} saved={log.protocolRun} />
       {op === 'end' && (
         <Field label="종료 상태">
           <select className={inputCls} value={endStatus} onChange={(e) => setEndStatus(e.target.value as EndStatus)}>
@@ -346,9 +374,6 @@ export function OperationLogDialog({
           </select>
         </Field>
       )}
-      <Field label={`${op === 'end' ? '종료' : OPERATION_LABELS[op]} 일시`}>
-        <input required type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} />
-      </Field>
       {op === 'passage' && (
         <FieldRow>
           <Field label="사용한 해리 시약·농도">
@@ -380,6 +405,12 @@ export function OperationLogDialog({
       <Field label="메모">
         <textarea className={inputCls} rows={4} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
+      <RecordGuide changes={protocol.changes}>
+        <ProtocolRunSection line={ws.line} profile={profile} folder={OPERATION_FOLDERS[op]} value={protocol.value} onChange={protocol.onChange} saved={log.protocolRun} />
+      </RecordGuide>
+      </fieldset>
+      <FormError>{error}</FormError>
+      </form>
     </Dialog>
   );
 }
@@ -399,7 +430,6 @@ export function DeleteCultureDialog({
   onClose(): void;
   onDeleted(): void;
 }) {
-  const toast = useToast();
   const records = ws.logs.filter((l) => l.cultureId === culture.id);
   const blockers = [
     ...ws.cultures.filter((c) => c.parentCultureId === culture.id).map((c) => `계대한 배양 ${c.label}`),
@@ -414,14 +444,20 @@ export function DeleteCultureDialog({
   const passage = ws.logs.find((l) => l.cultureId === parent?.id && l.type === 'passage' && childCultureIds(l.extra).includes(culture.id));
   const lastChild = !!passage && childCultureIds(passage.extra).length === 1;
   const [busy, setBusy] = useState(false);
+  const formId = useId();
+  const { root, error, clearError, showError, validate } = useRecordError();
   async function remove() {
-    setBusy(true);
+    if (busy || blockers.length) return;
+    clearError();
     try {
+      validate();
+      setBusy(true);
       await api(`/api/cultures/${culture.id}${lot ? `?restoreVials=${Number(vials) || 0}` : ''}`, { method: 'DELETE' });
+      for (const record of records) rememberObservationPhotos(record.id, []);
       onDeleted();
       onClose();
     } catch (e) {
-      toast((e as Error).message, { tone: 'error' });
+      showError(e);
     } finally {
       setBusy(false);
     }
@@ -430,12 +466,17 @@ export function DeleteCultureDialog({
     <Dialog
       title={`${culture.label} 삭제`}
       onClose={onClose}
-      footer={
-        <button className={solidDangerBtnCls} disabled={busy || blockers.length > 0} onClick={() => void remove()}>
-          {busy ? '삭제 중…' : lot ? '해동 취소 · 배양 삭제' : '배양 삭제'}
-        </button>
-      }
+      dismissible={!busy}
+      footer={(close) => (
+        <>
+          <button type="button" className={ghostBtnCls} disabled={busy} onClick={close}>취소</button>
+          <button form={formId} type="submit" className={solidDangerBtnCls} disabled={busy || blockers.length > 0}>
+            {busy ? '삭제 중…' : lot ? '해동 취소 · 배양 삭제' : '배양 삭제'}
+          </button>
+        </>
+      )}
     >
+      <form id={formId} ref={root} noValidate onSubmit={(event) => { event.preventDefault(); void remove(); }}>
       {blockers.length > 0 ? (
         <p className="mb-3 text-sm text-danger">
           이 배양에서 이어진 {blockers.join(', ')}이(가) 있어 지금은 삭제할 수 없습니다. 그 계대·동결 기록을 먼저 취소하세요.
@@ -462,6 +503,8 @@ export function DeleteCultureDialog({
           {parent.label}의 마지막 새 배양이므로 그 계대 기록도 취소되고 {parent.label}은(는) 다시 활성 배양이 됩니다.
         </p>
       )}
+      <FormError>{error}</FormError>
+      </form>
     </Dialog>
   );
 }

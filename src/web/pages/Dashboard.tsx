@@ -29,15 +29,28 @@ interface DashboardData {
 
 const experimentLabels = { bradford: 'Bradford', western: 'Western blot' };
 const westernStatusLabels = { planned: '계획', in_progress: '진행 중', done: '완료' };
+function partition<T>(rows: T[] | undefined, first: (row: T) => boolean): [T[], T[]] {
+  const groups: [T[], T[]] = [[], []];
+  for (const row of rows ?? []) groups[first(row) ? 0 : 1].push(row);
+  return groups;
+}
+
+function StockLink({ lot }: { lot: DashboardData['lowStock'][number] }) {
+  return <Link href={cellDetailHref(lot.lineId, '', 'lineage', { node: lot.lotId })} className="group block border-t border-line py-2.5">
+    <span className="flex items-center gap-1 text-sm font-medium text-accent group-hover:underline">{lot.label}<ArrowUpRight size={13} aria-hidden /></span>
+    <span className="mt-0.5 block text-xs text-fg-muted">{lot.lineName} · {lot.vialsRemaining ? `남은 ${lot.vialsRemaining} 바이알` : '소진'}</span>
+  </Link>;
+}
 
 export function Dashboard() {
   const { data, error, loading, reload } = useApiResource<DashboardData>('/api/dashboard');
+  const [attention, other] = partition(data?.activeCultures, c => c.feedOverdue || c.overPassage);
+  const [available, depleted] = partition(data?.lowStock, lot => lot.vialsRemaining > 0);
   return (
     <div className="workbench-page space-y-5">
       <PageHeader
-        eyebrow={`Lab overview · ${new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' })}`}
-        title="실험실"
-        note="진행 중인 배양과 다음 작업을 한눈에 확인하세요."
+        title="대시보드"
+        note={new Date().toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' })}
         actions={
           <>
             <button className={btnCls} onClick={reload} disabled={loading}>
@@ -75,8 +88,11 @@ export function Dashboard() {
                 </Link>
               </div>
             ) : (
-              <ul role="list" className="divide-y divide-line">
-                {data.activeCultures.map((culture) => {
+              <div>
+                {([['확인할 배양', attention], ['그 밖의 활성 배양', other]] as const).map(([heading, group]) => group.length > 0 && <section key={heading} aria-label={heading}>
+                  <h3 className="border-y border-line bg-sunken px-4 py-2 text-xs font-semibold">{heading}<span className="ml-2 tabular-nums text-fg-muted">{group.length}</span></h3>
+                  <ul role="list" className="divide-y divide-line">
+                {group.map((culture) => {
                   const { lastConfluency } = culture;
                   return (
                     <li key={culture.id} data-dashboard-culture={culture.id}
@@ -114,37 +130,32 @@ export function Dashboard() {
                             </dd>
                           </div>
                         </dl>
-                        <div className="flex flex-wrap items-center gap-1 text-xs">
+                        {(culture.feedOverdue || culture.overPassage) && <div className="flex flex-wrap items-center gap-1 text-xs">
                           {culture.feedOverdue && (
                             <span className="min-w-0 rounded bg-warning-soft px-2 py-1 text-warning wrap-anywhere">배지 교체 지연</span>
                           )}
                           {culture.overPassage && (
                             <span className="min-w-0 rounded bg-danger-soft px-2 py-1 text-danger wrap-anywhere">최대 passage 초과</span>
                           )}
-                          {!culture.feedOverdue && !culture.overPassage && <span className="text-fg-muted">알림 없음</span>}
-                        </div>
+                        </div>}
                       </div>
                     </li>
                   );
                 })}
-              </ul>
+                  </ul>
+                </section>)}
+              </div>
             )}
           </section>
           <div className="grid gap-4 xl:grid-cols-3">
-            <section className="workbench-panel p-4">
-              <h2 className="mb-3 font-semibold">바이알 부족 (2개 이하)</h2>
-              {data.lowStock.length === 0 && <p className="text-sm text-fg-muted">부족한 재고가 없습니다.</p>}
-              {data.lowStock.map((l) => (
-                <Link key={l.lotId} href={`/cells/${encodeURIComponent(l.lineId)}?tab=lineage&node=${encodeURIComponent(l.lotId)}`}
-                  className="group block border-t border-line py-3 text-sm">
-                  <span className="flex items-center gap-1 font-medium text-accent group-hover:underline">
-                    {l.label} <ArrowUpRight size={13} aria-hidden />
-                  </span>
-                  <div className="text-xs text-fg-muted">
-                    {l.lineName} · 남은 {l.vialsRemaining} 바이알
-                  </div>
-                </Link>
-              ))}
+            <section className="workbench-panel p-4" aria-labelledby="dashboard-stock">
+              <h2 id="dashboard-stock" className="font-semibold">남은 바이알 1–2개</h2>
+              <p className="my-2 text-xs text-fg-muted">{available.length ? `사용 가능한 재고 ${available.length}건` : '1–2개 남은 재고는 없습니다.'}</p>
+              {available.map(lot => <StockLink key={lot.lotId} lot={lot} />)}
+              {depleted.length > 0 && <details className="mt-2 border-t border-line">
+                <summary className="cursor-pointer py-2 text-xs font-medium text-fg-muted">소진 이력 {depleted.length}건</summary>
+                {depleted.map(lot => <StockLink key={lot.lotId} lot={lot} />)}
+              </details>}
             </section>
             <section className="workbench-panel p-4 xl:col-span-2" aria-labelledby="recent-experiments-heading">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

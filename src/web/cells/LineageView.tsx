@@ -8,6 +8,7 @@ import type { LineageGraph, LineageNode } from '../../shared/lineage';
 import { PLATE_STATUS_LABELS, type PlateStatus } from '../../shared/culture-operations';
 import { inputCls, primaryBtnCls, smallBtnCls } from '../components/Dialog';
 import { LoadError } from '../components/Workbench';
+import { requestEditTransition } from '../state/edit-transition';
 import { useApiResource } from '../state/useApiResource';
 import { LineageGraphPanel } from './LineageGraphPanel';
 import { CULTURE_STATUS_LABELS, NodeDrawer } from './NodeDrawer';
@@ -125,20 +126,39 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
   const focusedDepletedId = lot?.vialsRemaining === 0 ? focusNodeId : null;
   const [depletedReselection, setDepletedReselection] = useState(0);
   const inspector = useRef<HTMLDivElement>(null);
+  const journal = useRef<HTMLElement>(null);
+  const [lastJournalId, setLastJournalId] = useState<string | null>(null);
   useEffect(() => {
     if (selected && selectedPlate !== undefined) {
       setExpanded((old) => old.has(selected) ? old : new Set([...old, selected]));
     }
   }, [selected, selectedPlate]);
-  const selectNode = (id: string | null) => {
-    if (id && id === focusedDepletedId) setDepletedReselection((version) => version + 1);
-    onSelectNode(id || null);
+  const focusInspector = (id: string) => {
+    const heading = inspector.current?.querySelector<HTMLHeadingElement>('[data-selection-heading]');
+    if (heading?.dataset.selectionHeading !== id) return;
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: 'nearest' });
   };
-  const openStock = (id: string) => {
-    selectNode(id);
-    requestAnimationFrame(() => {
-      const heading = inspector.current?.querySelector<HTMLHeadingElement>('[data-selection-heading]');
-      if (heading?.dataset.selectionHeading === id) heading.focus();
+  const selectNode = (id: string, plate?: number, afterSelection?: () => void) => {
+    const apply = () => {
+      if (id === focusedDepletedId) setDepletedReselection((version) => version + 1);
+      if (id !== focusNodeId || plate !== focusPlateNo) onSelectNode(id, plate);
+      afterSelection?.();
+    };
+    if (id !== selected || plate !== selectedPlate) requestEditTransition(apply);
+    else apply();
+  };
+  const openDetails = (id: string) => selectNode(id, undefined, () => {
+    requestAnimationFrame(() => focusInspector(id));
+  });
+  const selectJournalRow = (log: CellLineLogDto) => {
+    selectNode(log.cultureId, undefined, () => {
+      setLastJournalId(log.id);
+      // Wide layouts already expose the inspector. In a single column, bring the selected target into view.
+      const side = inspector.current;
+      if (side && getComputedStyle(side).position !== 'sticky') {
+        requestAnimationFrame(() => focusInspector(log.cultureId));
+      }
     });
   };
   const visible = useMemo(() => graph.nodes.filter((n) => !hideEnded || n.kind === 'lot' || n.status === 'active'), [graph, hideEnded]);
@@ -282,13 +302,25 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
       (!filteredCulture || l.cultureId === filteredCulture.id) &&
       (!filterType || (filterType === 'thaw' ? l.operation === 'thaw' : l.type === filterType && !(filterType === 'note' && l.operation))),
   );
+  const journalRowAvailable = lastJournalId !== null && daily.some((log) => log.id === lastJournalId);
+  const journalHeadingId = `${filtersId}-heading`;
+  const journalId = `${filtersId}-journal`;
+  const inspectorId = `${filtersId}-selection`;
+  const showJournal = (toRow: boolean) => {
+    const row = toRow && lastJournalId !== null
+      ? journal.current?.querySelector<HTMLButtonElement>(`[data-journal-id="${CSS.escape(lastJournalId)}"] .cell-text-button`)
+      : null;
+    const target = row ?? document.getElementById(journalHeadingId);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
   const operationLog = logs.find((l) => l.id === editingOperation);
   const operationCulture = cultures.find((c) => c.id === operationLog?.cultureId);
   let previousDay: string | undefined;
   return (
     <div className="cell-workspace">
-      {graphError && <LoadError message={`계보: ${graphError}`} onRetry={reloadGraph} />}
-      {logsError && <LoadError message={`기록: ${logsError}`} onRetry={reloadLogs} />}
+      {graphError && <LoadError message={`계보: ${graphError}`} onRetry={() => requestEditTransition(reloadGraph)} />}
+      {logsError && <LoadError message={`기록: ${logsError}`} onRetry={() => requestEditTransition(reloadLogs)} />}
       {((graphLoading && !graphData) || (logsLoading && !logsData)) && <p role="status" className="cell-empty">계보·기록을 불러오는 중…</p>}
       <div className="cell-workspace-columns">
         <LineageGraphPanel
@@ -311,30 +343,35 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             </>
           )}
           onReceive={setDialog}
-          onActivateNode={(node) => {
+          onShowSelection={selected && (lot || culture) ? () => focusInspector(selected) : undefined}
+          selectionControls={inspectorId}
+          onShowJournal={() => showJournal(false)}
+          journalControls={journalId}
+          onActivateNode={(node, keepViewport) => {
             if (node.type !== 'plate') {
-              selectNode(node.id);
-              return node.id;
+              selectNode(node.id, undefined, () => keepViewport(node.id));
+            } else {
+              const plate = node.data.status === 'active' ? node.data.no : undefined;
+              selectNode(node.data.cultureId, plate, () => keepViewport(plate === undefined ? node.data.cultureId : node.id));
             }
-            const plate = node.data.status === 'active' ? node.data.no : undefined;
-            onSelectNode(node.data.cultureId, plate);
-            return plate === undefined ? node.data.cultureId : node.id;
           }}
           onActivateEdge={(edge) => {
             if (edge.data?.logId) setEditingOperation(edge.data.logId);
           }}
         />
-        <div ref={inspector} className="cell-workspace-side nokey">
+        <div id={inspectorId} ref={inspector} className="cell-workspace-side nokey">
           {lot || culture ? (
             <NodeDrawer
-              key={plateId ?? selected}
+              key={selected}
               ws={ws}
               logsState={logsData ? 'ready' : logsError ? 'error' : 'loading'}
               lot={lot}
               culture={culture}
               selectedPlate={selectedPlate}
-              onSelect={selectNode}
-              onClose={() => selectNode(null)}
+              onSelect={openDetails}
+              onReturnToJournal={() => showJournal(true)}
+              journalRowAvailable={journalRowAvailable}
+              onClose={() => onSelectNode(null)}
               onChanged={changed}
             />
           ) : (
@@ -353,7 +390,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
           )}
         </div>
         {/* Keep React Flow's window-level Space shortcut out of the journal and its native disclosures. */}
-        <section className="workbench-panel cell-ws-journal nokey">
+        <section id={journalId} ref={journal} aria-labelledby={journalHeadingId} className="workbench-panel cell-ws-journal nokey">
           <div
             onKeyDown={(e) => {
               if (e.key !== 'Escape' || !filtersOpen || e.defaultPrevented) return;
@@ -363,8 +400,28 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
             }}
           >
             <div className="cell-panel-heading">
-              <h3>날짜별 기록</h3>
+              <h3 id={journalHeadingId} tabIndex={-1}>날짜별 기록</h3>
               <span>최신순 · {daily.length}건</span>
+              {culture && (
+                <button
+                  type="button"
+                  className={`${smallBtnCls} cell-log-filter-toggle`}
+                  aria-pressed={filterCulture === culture.id}
+                  onClick={() => setFilterCulture(filterCulture === culture.id ? '' : culture.id)}
+                >
+                  선택한 배양만
+                </button>
+              )}
+              {selected && (lot || culture) && (
+                <button
+                  type="button"
+                  className={`${smallBtnCls} cell-jump-to-selection`}
+                  aria-controls={inspectorId}
+                  onClick={() => focusInspector(selected)}
+                >
+                  선택 상세 보기
+                </button>
+              )}
               <button
                 ref={filterToggle}
                 type="button"
@@ -456,12 +513,17 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
                           </th>
                         </tr>
                       )}
-                      <tr className={selected === l.cultureId ? 'is-selected' : ''} onClick={() => selectNode(l.cultureId)}>
+                      <tr data-journal-id={l.id} className={selected === l.cultureId ? 'is-selected' : ''} onClick={() => {
+                        if (document.getSelection()?.isCollapsed !== false) selectJournalRow(l);
+                      }}>
                         <td className="cell-log-date" title={new Date(l.at).toLocaleString('ko-KR')}>
                           <time dateTime={l.at}>{time}</time>
                         </td>
                         <td className="cell-log-culture">
-                          <button className="cell-text-button" onClick={() => selectNode(l.cultureId)}>
+                          <button type="button" className="cell-text-button" onClick={(event) => {
+                            event.stopPropagation();
+                            selectJournalRow(l);
+                          }}>
                             {l.cultureLabel}
                           </button>
                           {!l.cultureLabel.includes(`P${l.culturePassage}`) && <span className="cell-chip">P{l.culturePassage}</span>}
@@ -495,7 +557,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, onSelectNode, onChang
         lots={lots}
         historySelection={focusedDepletedId ? `${focusedDepletedId}:${depletedReselection}` : null}
         selectedId={selected}
-        onSelect={openStock}
+        onSelect={openDetails}
         onThaw={setThaw}
       />
       {dialog === 'lot' && <ReceiveLotDialog {...dialogProps} />}

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useLocation } from 'wouter';
-import { BookOpen, FileUp, Plus } from 'lucide-react';
+import { BookOpen, FileUp, Plus, Search } from 'lucide-react';
 import type { ProtocolProvenance } from '../../shared/protocol';
 import { api } from '../api';
 import { btnCls, Dialog, Field, inputCls, primaryBtnCls } from '../components/Dialog';
@@ -8,6 +8,7 @@ import { ProtocolDocumentEditor } from '../components/ProtocolDocumentEditor';
 import { useToast } from '../components/Toast';
 import { PageHeader } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
+import { requestEditTransition, usePendingEdit } from '../state/edit-transition';
 
 export const PROTOCOL_CATEGORIES = [
   { value: 'culture_sop', label: '배양 SOP' },
@@ -34,8 +35,10 @@ export interface ProtocolDocument extends ProtocolSummary {
 
 export function Protocols() {
   const [filter, setFilter] = useState('');
-  const { data: items, error, loading, reload } = useApiResource<ProtocolSummary[]>(`/api/protocols${filter ? `?category=${filter}` : ''}`);
+  const [query, setQuery] = useState('');
+  const { data: library, error, loading, reload } = useApiResource<ProtocolSummary[]>('/api/protocols');
   const [creating, setCreating] = useState(false);
+  const [initialKind, setInitialKind] = useState('other');
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState('other');
   const [body, setBody] = useState('');
@@ -47,21 +50,29 @@ export function Protocols() {
   const [, navigate] = useLocation();
   const toast = useToast();
 
-  async function create() {
+  async function create(open: boolean) {
+    if (busy) return false;
+    if (!title.trim()) {
+      toast('제목을 입력하세요', { tone: 'error' });
+      return false;
+    }
     setBusy(true);
     try {
       const doc = await api<ProtocolDocument>('/api/protocols', { method: 'POST', json: { title, category: kind, bodyMd: body } });
       setCreating(false);
-      navigate(`/protocols/${doc.id}`);
+      reload();
+      if (open) navigate(`/protocols/${doc.id}`);
+      return true;
     } catch (e) {
       toast(e instanceof Error ? e.message : '프로토콜을 만들지 못했습니다', { tone: 'error' });
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
-  async function importFile() {
-    if (!pendingImport || sendingFile.current) return;
+  async function importFile(open: boolean) {
+    if (!pendingImport || sendingFile.current) return false;
     sendingFile.current = true;
     setImportError('');
     setBusy(true);
@@ -71,37 +82,66 @@ export function Protocols() {
     try {
       const doc = await api<ProtocolDocument>('/api/protocols/import', { method: 'POST', body: form });
       setPendingImport(null);
-      navigate(`/protocols/${doc.id}`);
+      reload();
+      if (open) navigate(`/protocols/${doc.id}`);
+      return true;
     } catch (e) {
       setImportError(e instanceof Error ? e.message : '파일을 가져오지 못했습니다');
+      return false;
     } finally {
       setBusy(false);
       sendingFile.current = false;
     }
   }
 
+  const guardCreate = usePendingEdit({
+    dirty: creating && (title !== '' || body !== '' || kind !== initialKind),
+    save: () => create(false),
+    discard: () => setCreating(false),
+    label: '새 프로토콜',
+  });
+  const guardImport = usePendingEdit({
+    dirty: pendingImport !== null,
+    save: () => importFile(false),
+    discard: () => setPendingImport(null),
+    label: pendingImport?.file.name,
+  });
+  const search = query.trim();
+  const filtered = filter !== '' || search !== '';
+  const clearFilters = () => {
+    setQuery('');
+    setFilter('');
+  };
+
   return (
     <div className="workbench-page">
       <PageHeader
-        eyebrow="Protocols"
+        eyebrow="공유 문서"
         title="프로토콜 라이브러리"
-        note="배양·정량·웨스턴 실험 절차와 수정 이력을 관리합니다."
+        note="공유 원본과 수정 이력을 관리합니다. 세포주 전용 문서는 해당 세포주의 프로토콜 탭에서 확인하세요."
         actions={
           <button
             className={primaryBtnCls}
             disabled={busy}
-            onClick={() => {
+            onClick={() => requestEditTransition(() => {
               setTitle('');
               setKind(filter || 'other');
+              setInitialKind(filter || 'other');
               setBody('');
               setCreating(true);
-            }}
+            })}
           >
             <Plus size={14} />새 프로토콜
           </button>
         }
       />
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <label className="flex min-w-0 flex-[1_1_15rem] items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-fg-muted focus-within:border-accent">
+          <Search size={15} className="shrink-0" aria-hidden />
+          <input type="search" aria-label="프로토콜 제목과 본문 검색" placeholder="제목 또는 본문 검색"
+            className="h-8 min-w-0 flex-1 bg-transparent text-sm text-fg outline-none"
+            value={query} onChange={e => setQuery(e.target.value)} />
+        </label>
         <label className="flex items-center gap-2 text-[12.5px] text-fg-muted">
           분류
           <select aria-label="프로토콜 분류 필터" className={`${inputCls} w-36`} value={filter} onChange={(e) => setFilter(e.target.value)}>
@@ -113,8 +153,8 @@ export function Protocols() {
             ))}
           </select>
         </label>
-        <div className="flex-1" />
-        <button className={btnCls} disabled={busy} onClick={() => fileInput.current?.click()}>
+        {filtered && <button className={btnCls} onClick={clearFilters}>필터 지우기</button>}
+        <button className={`${btnCls} ml-auto`} disabled={busy} onClick={() => requestEditTransition(() => fileInput.current?.click())}>
           <FileUp size={14} />
           파일 가져오기
         </button>
@@ -141,48 +181,22 @@ export function Protocols() {
         </div>
       ) : loading ? (
         <p className="text-fg-muted">불러오는 중…</p>
-      ) : !items?.length ? (
-        <p className="rounded-xl border border-dashed border-line p-10 text-center text-fg-muted">
-          프로토콜을 만들거나 문서 파일을 가져오세요.
-        </p>
-      ) : (
-        <div className="grid gap-3 md:grid-cols-2">
-          {items.map((item) => (
-            <Link
-              key={item.id}
-              href={`/protocols/${item.id}`}
-              className="rounded-xl border border-line bg-raised p-4 hover:border-accent/50"
-            >
-              <div className="flex items-start gap-3">
-                <BookOpen size={20} className="mt-1 shrink-0 text-accent" />
-                <div className="min-w-0">
-                  <h2 className="font-medium text-fg">{item.title}</h2>
-                  <p className="mt-1 text-xs text-fg-muted">
-                    {PROTOCOL_CATEGORIES.find((c) => c.value === item.category)?.label} · {item.version || '버전 없음'}
-                  </p>
-                </div>
-                <span
-                  className={`ml-auto shrink-0 rounded-full px-2 py-1 text-xs ${item.status === 'confirmed' ? 'bg-success-soft text-success' : 'bg-warning-soft text-warning'}`}
-                >
-                  {item.status === 'confirmed' ? '확정' : '초안'}
-                </span>
-              </div>
-              <div className="mt-3 flex gap-2 text-xs text-fg-dim">
-                {item.builtin ? <span>기본 프로토콜 ·</span> : null}
-                <span>수정 {new Date(item.updated_at).toLocaleDateString('ko-KR')}</span>
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-fg-muted">출처 · {item.provenance.label}</p>
-              <p className="mt-1 text-xs leading-relaxed text-fg-dim">{item.provenance.detail}</p>
-            </Link>
-          ))}
+      ) : !library?.length ? (
+        <div role="status" className="rounded-xl border border-dashed border-line p-10 text-center text-sm text-fg-muted">
+          <p className="font-medium text-fg">공유 라이브러리가 비어 있습니다</p>
+          <p className="mt-1">새 프로토콜을 만들거나 문서 파일을 가져오세요.</p>
         </div>
+      ) : search ? (
+        <ProtocolSearch query={search} category={filter} />
+      ) : (
+        <ProtocolResults items={filter ? library.filter(item => item.category === filter) : library} />
       )}
       {pendingImport && (
-        <Dialog title="프로토콜 파일 가져오기" onClose={() => setPendingImport(null)} dismissible={!busy}
+        <Dialog title="프로토콜 파일 가져오기" onClose={() => setPendingImport(null)}
+          onRequestClose={guardImport} dismissible={!busy}
           footer={close => <>
             <button type="button" className={btnCls} disabled={busy} onClick={close}>취소</button>
-            <button type="button" className={primaryBtnCls} disabled={busy} onClick={() => void importFile()}>
-              {busy ? '가져오는 중…' : '가져오기'}
+            <button type="button" className={primaryBtnCls} disabled={busy} onClick={() => void importFile(true)}>
             </button>
           </>}>
           <p className="mb-4 break-words text-sm font-medium">{pendingImport.file.name}</p>
@@ -200,34 +214,82 @@ export function Protocols() {
           title="새 프로토콜"
           width={1100}
           onClose={() => setCreating(false)}
+          onRequestClose={guardCreate}
           dismissible={!busy}
-          footer={
-            <button className={primaryBtnCls} disabled={busy || !title.trim()} onClick={() => void create()}>
-              만들기
-            </button>
-          }
+          footer={close => (
+            <>
+              <button className={btnCls} disabled={busy} onClick={close}>취소</button>
+              <button className={primaryBtnCls} disabled={busy || !title.trim()} onClick={() => void create(true)}>
+                {busy ? '만드는 중…' : '만들기'}
+              </button>
+            </>
+          )}
         >
-          <Field label="제목">
-            <input autoFocus className={inputCls} value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
-          </Field>
-          <Field label="분류">
-            <select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value)}>
-              {PROTOCOL_CATEGORIES.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <section aria-label="새 프로토콜 절차 편집" className="mt-4 min-w-0">
-            <h2 className="mb-2 text-sm font-medium">실험 절차</h2>
-            <p className="mb-3 text-sm leading-relaxed text-fg-muted">
-              문서에 바로 입력하고 제목·목록·표로 절차를 정리하세요. 세포주별 배지·온도 등은 배양 조건에서 관리하며, 확인하지 않은 조건 값은 채우지 마세요.
-            </p>
-            <ProtocolDocumentEditor value={body} onChange={setBody} />
-          </section>
+          <fieldset disabled={busy} ref={node => { if (node) node.inert = busy; }} className="min-w-0">
+            <Field label="제목">
+              <input autoFocus className={inputCls} value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
+            </Field>
+            <Field label="분류">
+              <select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value)}>
+                {PROTOCOL_CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <section aria-label="새 프로토콜 절차 편집" className="mt-4 min-w-0">
+              <h2 className="mb-2 text-sm font-medium">실험 절차</h2>
+              <p className="mb-3 text-sm leading-relaxed text-fg-muted">
+                문서에 바로 입력하고 제목·목록·표로 절차를 정리하세요. 세포주별 배지·온도 등은 배양 조건에서 관리하며, 확인하지 않은 조건 값은 채우지 마세요.
+              </p>
+              <ProtocolDocumentEditor value={body} onChange={setBody} />
+            </section>
+          </fieldset>
         </Dialog>
       )}
     </div>
+  );
+}
+
+function ProtocolSearch({ query, category }: { query: string; category: string }) {
+  const params = new URLSearchParams({ q: query });
+  if (category) params.set('category', category);
+  const { data, error, loading, reload } = useApiResource<ProtocolSummary[]>(`/api/protocols?${params}`);
+  if (error) return <div role="alert" className="text-danger">{error}{' '}<button className={btnCls} onClick={reload}>다시 시도</button></div>;
+  if (loading) return <p role="status" className="text-fg-muted">검색하는 중…</p>;
+  return <ProtocolResults items={data ?? []} />;
+}
+
+function ProtocolResults({ items }: { items: ProtocolSummary[] }) {
+  if (!items.length) return (
+    <div role="status" className="rounded-xl border border-dashed border-line p-10 text-center text-sm text-fg-muted">
+      <p className="font-medium text-fg">검색 조건에 맞는 프로토콜이 없습니다</p>
+      <p className="mt-1">다른 검색어를 입력하거나 필터를 지워 보세요.</p>
+    </div>
+  );
+  return (
+    <section aria-label="공유 프로토콜 목록">
+      <p role="status" className="mb-2 text-xs text-fg-muted">프로토콜 {items.length}개</p>
+      <ul className="grid gap-3 md:grid-cols-2">
+        {items.map(item => (
+          <li key={item.id} className="min-w-0">
+            <Link href={`/protocols/${item.id}`} className="flex h-full items-start gap-3 rounded-xl border border-line bg-raised p-4 hover:border-accent/50">
+              <BookOpen size={18} className="mt-1 shrink-0 text-accent" aria-hidden />
+              <div className="min-w-0">
+                <h2 className="font-medium text-fg wrap-anywhere">{item.title}</h2>
+                <p className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-fg-muted">
+                  <span>공유 원본</span>
+                  <time dateTime={item.updated_at}>수정 {new Date(item.updated_at).toLocaleDateString('ko-KR')}</time>
+                </p>
+                <p className="mt-1 text-xs text-fg-dim">
+                  {PROTOCOL_CATEGORIES.find(c => c.value === item.category)?.label} · {item.status === 'confirmed' ? '확정' : '초안'}
+                </p>
+              </div>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

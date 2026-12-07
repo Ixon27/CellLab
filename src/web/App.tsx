@@ -31,6 +31,8 @@ import { toggleTheme, useResolvedTheme } from './state/theme';
 import { cellHref, isCellLibrary, useCellSearch } from './state/cellLibraryNavigation';
 import { useApiResource } from './state/useApiResource';
 import { ToastProvider } from './components/Toast';
+import { EditTransitionGate } from './state/edit-transition';
+import { WesternTimerHost } from './components/StepTimer';
 import { Catalog } from './pages/Catalog';
 import { CellLines } from './pages/CellLines';
 import { CellLineDetail } from './pages/CellLineDetail';
@@ -83,11 +85,12 @@ function Header({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onTogg
         <Link
           href={cellHref('/cells', q, { focus: 'search' })}
           replace={isCellLibrary(location)}
-          className={iconBtnCls}
+          className={`${iconBtnCls} cell-library-search`}
           aria-label="세포주 검색"
           title="세포주 검색"
         >
-          <Search size={15} />
+          <Search size={15} aria-hidden />
+          {sidebarOpen && <span>세포주 검색</span>}
         </Link>
       </div>
       <div className="cell-titlebar-main ghost-titlebar-main">
@@ -116,13 +119,13 @@ function Header({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onTogg
 const MAIN_NAV = [
   { href: '/', label: '대시보드', Icon: LayoutDashboard },
   { href: '/cells', label: '세포주', Icon: FlaskConical },
-  { href: '/bradford', label: 'Bradford', Icon: TestTube },
+  { href: '/bradford', label: '단백질 정량', Icon: TestTube },
   { href: '/western', label: 'Western blot', Icon: Rows3 },
 ] as const;
 const RESOURCE_NAV = [
   { href: '/protocols', label: '프로토콜', Icon: BookOpen },
-  { href: '/catalog', label: '선택 목록', Icon: ListChecks },
-  { href: '/lab-products', label: '실험 용품', Icon: Package },
+  { href: '/catalog', label: '입력 선택지', Icon: ListChecks },
+  { href: '/lab-products', label: '제품·용품', Icon: Package },
 ] as const;
 const NAV = [...MAIN_NAV, ...RESOURCE_NAV];
 
@@ -213,7 +216,7 @@ function Sidebar({ open }: { open: boolean }) {
               >
                 <ChevronRight size={12} aria-hidden style={{ transform: expanded === line.id ? 'rotate(90deg)' : undefined }} />
               </button>
-              <Link href={cellHref(`/cells/${line.id}`, q)} className="workbench-nav" aria-current={selectedLine === line.id ? 'page' : undefined}>
+              <Link href={cellHref(`/cells/${line.id}`, q)} className="workbench-nav" title={line.name} aria-current={selectedLine === line.id ? 'page' : undefined}>
                 <Folder size={15} strokeWidth={1.6} aria-hidden />
                 <span className="min-w-0 flex-1 truncate">{line.name}</span>
                 <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-fg-dim">활성 {line.activeCultures}</span>
@@ -271,6 +274,8 @@ export function App() {
   }, [loadSetup]);
   return (
     <ToastProvider>
+      <EditTransitionGate />
+      <WesternTimerHost />
       <div className="ghost-shell flex h-full flex-col" data-sidebar={sidebarOpen ? 'expanded' : 'collapsed'}>
         <Header sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen((open) => !open)} />
         {setupError && (

@@ -1,6 +1,6 @@
 import * as Plot from '@observablehq/plot';
-import { Info } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowDown, Info } from 'lucide-react';
+import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { formatCount } from '../../shared/cell-count';
 import type { CultureDto, LogDto, LotDto } from '../../shared/cell-line';
 import type { CultureVesselUse } from '../../shared/lab-products';
@@ -17,6 +17,7 @@ import { Dialog, Field, inputCls, primaryBtnCls, smallBtnCls, smallDangerBtnCls,
 import { OptionCombobox } from '../components/OptionCombobox';
 import { PlotFrame } from '../components/PlotFrame';
 import { useToast } from '../components/Toast';
+import { requestEditTransition, usePendingEdit } from '../state/edit-transition';
 import { ThawDialog } from './dialogs/CultureDialogs';
 import { DeleteCultureDialog, RecordActions, recordTitle, type LineageWorkspace } from './RecordActions';
 import { formatRecordDate, recordKind, RecordBadge } from './record-display';
@@ -39,17 +40,68 @@ const END_RECORD: Record<Exclude<CultureDto['status'], 'active'>, string> = {
   contaminated: '오염',
 };
 
-function SelectionDetails({ title, children }: { title: string; children: () => ReactNode }) {
-  const [open, setOpen] = useState(false);
+function SelectionDetails({ title, children, keepMounted = false }: { title: string; children: () => ReactNode; keepMounted?: boolean }) {
+  const [showContent, setShowContent] = useState(false);
   return (
-    <details className="cell-info-details" onToggle={event => setOpen(event.currentTarget.open)}>
+    <details className="cell-info-details" onToggle={event => {
+      if (event.currentTarget.open || !keepMounted) setShowContent(event.currentTarget.open);
+    }}>
       <summary>{title}</summary>
-      {open && children()}
+      {showContent && children()}
     </details>
   );
 }
 
 type LogsState = 'ready' | 'error' | 'loading';
+
+interface DrawerFields {
+  label: string;
+  at: string;
+  passage: string;
+  notes: string;
+  location: string;
+  vials: string;
+  vialsInitial: string;
+  cellsPerVial: string;
+  freezingMedium: string;
+  supplierLot: string;
+  vessel: string;
+  vesselUse: CultureVesselUse | null;
+  profile: string;
+}
+
+function drawerFields(node: LotDto | CultureDto): DrawerFields {
+  const lot = 'eventAt' in node ? node : undefined;
+  const culture = 'startedAt' in node ? node : undefined;
+  return {
+    label: node.label,
+    at: localInput('eventAt' in node ? node.eventAt : node.startedAt),
+    passage: String(node.passage ?? ''),
+    notes: node.notes,
+    location: lot?.location ?? '',
+    vials: String(lot?.vialsRemaining ?? ''),
+    vialsInitial: String(lot?.vialsInitial ?? ''),
+    cellsPerVial: String(lot?.cellsPerVial ?? ''),
+    freezingMedium: lot?.freezingMedium ?? '',
+    supplierLot: lot?.supplierLot ?? '',
+    vessel: culture?.vessel ?? '',
+    vesselUse: culture?.vesselUse ?? null,
+    profile: culture?.profileId ?? '',
+  };
+}
+
+function sameField(left: DrawerFields[keyof DrawerFields], right: DrawerFields[keyof DrawerFields]): boolean {
+  return left === right || (
+    left !== null && right !== null && typeof left === 'object' && typeof right === 'object'
+    && left.vesselProductId === right.vesselProductId && left.usedWells === right.usedWells && left.mediumMl === right.mediumMl
+  );
+}
+
+function requiredNumber(value: string, label: string): number {
+  const number = optionalNumber(value, label);
+  if (number === null) throw new Error(`${label}을(를) 입력하세요`);
+  return number;
+}
 
 export function NodeDrawer({
   ws,
@@ -58,6 +110,8 @@ export function NodeDrawer({
   culture,
   selectedPlate,
   onSelect,
+  onReturnToJournal,
+  journalRowAvailable,
   onClose,
   onChanged,
 }: {
@@ -67,6 +121,8 @@ export function NodeDrawer({
   culture?: CultureDto;
   selectedPlate?: number;
   onSelect(id: string): void;
+  onReturnToJournal(): void;
+  journalRowAvailable: boolean;
   onClose(): void;
   onChanged(): void;
 }) {
@@ -74,20 +130,23 @@ export function NodeDrawer({
   const toast = useToast();
   const node = lot ?? culture!;
   const thawedFrom = lot ? ws.cultures.filter((c) => c.parentLotId === lot.id) : [];
-  const [label, setLabel] = useState(node.label);
-  const [at, setAt] = useState(localInput(lot?.eventAt ?? culture!.startedAt));
-  const [passage, setPassage] = useState(String(node.passage ?? ''));
-  const [location, setLocation] = useState(lot?.location ?? '');
-  const [vials, setVials] = useState(String(lot?.vialsRemaining ?? 0));
-  const [vialsInitial, setVialsInitial] = useState(String(lot?.vialsInitial ?? 1));
-  const [cellsPerVial, setCellsPerVial] = useState(String(lot?.cellsPerVial ?? ''));
-  const [freezingMedium, setFreezingMedium] = useState(lot?.freezingMedium ?? '');
-  const [supplierLot, setSupplierLot] = useState(lot?.supplierLot ?? '');
-  const [vessel, setVessel] = useState(culture?.vessel ?? '');
-  const [vesselUse, setVesselUse] = useState<CultureVesselUse | null>(culture?.vesselUse ?? null);
-  const [profile, setProfile] = useState(culture?.profileId ?? '');
-  const [notes, setNotes] = useState(node.notes);
+  const [draft, setDraft] = useState<Partial<DrawerFields>>({});
+  const [saved, setSaved] = useState<{ previous: LotDto | CultureDto; fields: DrawerFields } | null>(null);
+  const [invalidVessel, setInvalidVessel] = useState<{ previous: CultureVesselUse | null } | null>(null);
+  const [vesselRevision, setVesselRevision] = useState(0);
+  // A background reload can update untouched fields without replacing what the user typed.
+  const stored = useMemo(() => saved?.previous === node ? saved.fields : drawerFields(node), [node, saved]);
+  const fields = { ...stored, ...draft };
+  const changed = (key: keyof DrawerFields) => !sameField(fields[key], stored[key]);
+  const dirty = invalidVessel !== null || (Object.keys(draft) as (keyof DrawerFields)[]).some(changed);
+  const setField = <K extends keyof DrawerFields>(key: K, value: DrawerFields[K]) => setDraft((old) => {
+    const next = { ...old };
+    if (sameField(value, stored[key])) delete next[key];
+    else next[key] = value;
+    return next;
+  });
   const [busy, setBusy] = useState(false);
+  const pendingSave = useRef<Promise<boolean> | null>(null);
   const [dialog, setDialog] = useState<'thaw' | 'delete' | 'plates' | null>(null);
   const [switching, setSwitching] = useState(false);
   const [nextTarget, setNextTarget] = useState('');
@@ -102,73 +161,72 @@ export function NodeDrawer({
   const endNote = culture?.endNote;
   const endNoteInHistory = endNote && historyLogs?.some((log) => log.at === culture?.endedAt && log.note === endNote);
   const id = useId();
-  const heading = useRef<HTMLHeadingElement>(null);
   const targetToggle = useRef<HTMLButtonElement>(null);
   const active = culture?.status === 'active';
   const otherCultures = switching ? ws.cultures.filter((c) => c.id !== node.id) : null;
   const otherLots = switching ? ws.lots.filter((l) => l.id !== node.id) : null;
-  useEffect(() => {
-    setLabel(node.label);
-    setAt(localInput(lot?.eventAt ?? culture!.startedAt));
-    setPassage(String(node.passage ?? ''));
-    setNotes(node.notes);
-    setVials(String(lot?.vialsRemaining ?? 0));
-    setVialsInitial(String(lot?.vialsInitial ?? 1));
-    setCellsPerVial(String(lot?.cellsPerVial ?? ''));
-    setFreezingMedium(lot?.freezingMedium ?? '');
-    setSupplierLot(lot?.supplierLot ?? '');
-    setLocation(lot?.location ?? '');
-    setVessel(culture?.vessel ?? '');
-    setVesselUse(culture?.vesselUse ?? null);
-    setProfile(culture?.profileId ?? '');
-  }, [node, lot, culture]);
   const startedAt = lot?.eventAt ?? culture!.startedAt;
-  const selectTarget = (target: string) => {
-    const previous = heading.current;
-    const side = previous?.closest('aside')?.parentElement;
-    onSelect(target);
-    // The keyed inspector is replaced; put focus on the new target rather than the document.
-    requestAnimationFrame(() => {
-      if (!previous || previous.isConnected || document.activeElement !== document.body) return;
-      const next = side?.querySelector<HTMLHeadingElement>('[data-selection-heading]');
-      if (next?.dataset.selectionHeading === target) next.focus({ preventScroll: true });
-    });
-  };
-  const save = async () => {
+  const save = () => {
+    if (pendingSave.current) return pendingSave.current;
+    if (!dirty) return true;
     setBusy(true);
-    try {
-      const time = isoFromInput(at);
-      const json = lot
-        ? {
-            label,
-            location,
-            notes,
-            eventAt: time,
-            passage: optionalNumber(passage, 'Passage'),
-            vialsInitial: Number(vialsInitial),
-            vialsRemaining: Number(vials),
-            cellsPerVial: optionalNumber(cellsPerVial, '바이알당 세포 수'),
-            freezingMedium,
-            supplierLot,
-          }
-        : {
-            label,
-            vessel,
-            vesselUse,
-            notes,
-            profileId: profile || null,
-            startedAt: time,
-            passage: optionalNumber(passage, 'Passage') ?? undefined,
-          };
-      await api(`/api/${lot ? 'lots' : 'cultures'}/${node.id}`, { method: 'PUT', json });
-      onChanged();
-      toast('저장했습니다');
-    } catch (e) {
-      toast((e as Error).message, { tone: 'error' });
-    } finally {
+    const persist = async () => {
+      try {
+        if (invalidVessel) throw new Error('선택한 용기의 개수와 배지 부피를 확인하세요.');
+        const shared = {
+          label: changed('label') ? fields.label : undefined,
+          notes: changed('notes') ? fields.notes : undefined,
+        };
+        const json = lot
+          ? {
+              ...shared,
+              location: changed('location') ? fields.location : undefined,
+              eventAt: changed('at') ? isoFromInput(fields.at) : undefined,
+              passage: changed('passage') ? optionalNumber(fields.passage, 'Passage') : undefined,
+              vialsInitial: changed('vialsInitial') ? requiredNumber(fields.vialsInitial, '최초 바이알 수') : undefined,
+              vialsRemaining: changed('vials') ? requiredNumber(fields.vials, '남은 바이알 수') : undefined,
+              cellsPerVial: changed('cellsPerVial') ? optionalNumber(fields.cellsPerVial, '바이알당 세포 수') : undefined,
+              freezingMedium: changed('freezingMedium') ? fields.freezingMedium : undefined,
+              supplierLot: changed('supplierLot') ? fields.supplierLot : undefined,
+            }
+          : {
+              ...shared,
+              vessel: changed('vessel') ? fields.vessel : undefined,
+              vesselUse: changed('vesselUse') ? fields.vesselUse : undefined,
+              profileId: changed('profile') ? fields.profile || null : undefined,
+              startedAt: changed('at') ? isoFromInput(fields.at) : undefined,
+              passage: changed('passage') ? requiredNumber(fields.passage, 'Passage') : undefined,
+            };
+        const updated = await api<LotDto | CultureDto>(`/api/${lot ? 'lots' : 'cultures'}/${node.id}`, { method: 'PUT', json });
+        setSaved({ previous: node, fields: drawerFields(updated) });
+        setDraft({});
+        onChanged();
+        toast('저장했습니다');
+        return true;
+      } catch (e) {
+        toast((e as Error).message, { tone: 'error' });
+        return false;
+      }
+    };
+    const result = persist().finally(() => {
+      pendingSave.current = null;
       setBusy(false);
-    }
+    });
+    pendingSave.current = result;
+    return result;
   };
+  usePendingEdit({
+    dirty,
+    save,
+    discard: () => {
+      setDraft({});
+      if (invalidVessel || changed('vesselUse')) {
+        setInvalidVessel(null);
+        setVesselRevision((revision) => revision + 1);
+      }
+    },
+    label: '선택 상세 정보',
+  });
   async function removeLot() {
     if (!lot) return;
     const message =
@@ -196,7 +254,7 @@ export function NodeDrawer({
         <header className="cell-sel-head">
           <div className="min-w-0">
             <p className="workbench-eyebrow">{lot ? '선택한 바이알' : '선택한 배양'}</p>
-            <h3 id={`${id}-heading`} ref={heading} tabIndex={-1} data-selection-heading={node.id} className="cell-sel-title">
+            <h3 id={`${id}-heading`} tabIndex={-1} data-selection-heading={node.id} className="cell-sel-title">
               {node.label}
             </h3>
           </div>
@@ -214,11 +272,19 @@ export function NodeDrawer({
             대상 변경
           </button>
         </header>
+        <button
+          type="button"
+          className={`${smallBtnCls} cell-journal-return`}
+          data-return-to-row={journalRowAvailable || undefined}
+          onClick={onReturnToJournal}
+        >
+          <ArrowDown size={13} aria-hidden /> {journalRowAvailable ? '기록표로 돌아가기' : '날짜별 기록으로 이동'}
+        </button>
         <div id={`${id}-target`} hidden={!switching} className="mt-3 border-t border-line pt-3">
           {otherCultures && otherLots && (otherCultures.length + otherLots.length > 0 ? (
             <form onSubmit={(e) => {
               e.preventDefault();
-              if (nextTarget) selectTarget(nextTarget);
+              if (nextTarget) onSelect(nextTarget);
             }}>
               <Field label="다른 배양 / 바이알">
                 <select className={`${inputCls} min-w-0`} required value={nextTarget} onChange={(e) => setNextTarget(e.target.value)}>
@@ -259,7 +325,10 @@ export function NodeDrawer({
       {culture && (
         <div className="cell-sel-actions" role="group" aria-label="배양 기록 작업">
           {active && (
-            <button type="button" className={primaryBtnCls} aria-expanded={recordOpen === true} aria-controls={`${id}-record`} onClick={() => setRecordOpen(!recordOpen)}>
+            <button type="button" className={primaryBtnCls} aria-expanded={recordOpen === true} aria-controls={`${id}-record`} onClick={() => {
+              if (recordOpen) requestEditTransition(() => setRecordOpen(false));
+              else setRecordOpen(true);
+            }}>
               기록 추가
             </button>
           )}
@@ -289,7 +358,7 @@ export function NodeDrawer({
       </dl>
       {culture && active && (
         <div id={`${id}-record`} hidden={!recordOpen} className="mt-3 border-t border-line pt-3">
-          {recordOpen !== null && <QuickRecord ws={ws} culture={culture} selectedPlate={selectedPlate} onSaved={onChanged} />}
+          {recordOpen !== null && <QuickRecord key={selectedPlate ?? 'culture'} ws={ws} culture={culture} selectedPlate={selectedPlate} onSaved={onChanged} />}
         </div>
       )}
       {culture && (
@@ -306,53 +375,65 @@ export function NodeDrawer({
           </p>
         </div>
       )}
-      <SelectionDetails title="정보 수정 · 배양 조건 연결">{() => <>
+      <SelectionDetails keepMounted title="정보 수정 · 배양 조건 연결">{() => <fieldset disabled={busy} className="min-w-0">
         <Field label="라벨">
-          <input className={inputCls} value={label} onChange={(e) => setLabel(e.target.value)} />
+          <input name="selection-label" className={inputCls} value={fields.label} onChange={(e) => setField('label', e.target.value)} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label={lot ? (lot.origin === 'received' ? '입고 일시' : '동결 일시') : '시작 일시 (해동·계대·입고)'}>
-            <input type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} />
+            <input type="datetime-local" className={inputCls} value={fields.at} onChange={(e) => setField('at', e.target.value)} />
           </Field>
           <Field label="Passage">
-            <input type="number" min="0" className={inputCls} value={passage} onChange={(e) => setPassage(e.target.value)} />
+            <input type="number" min="0" className={inputCls} value={fields.passage} onChange={(e) => setField('passage', e.target.value)} />
           </Field>
         </div>
         {lot ? (
           <>
             <div className="grid grid-cols-2 gap-3">
               <Field label="최초 바이알 수">
-                <input className={inputCls} type="number" min="1" value={vialsInitial} onChange={(e) => setVialsInitial(e.target.value)} />
+                <input className={inputCls} type="number" min="1" value={fields.vialsInitial} onChange={(e) => setField('vialsInitial', e.target.value)} />
               </Field>
               <Field label="남은 바이알 수">
-                <input className={inputCls} type="number" min="0" max={vialsInitial} value={vials} onChange={(e) => setVials(e.target.value)} />
+                <input className={inputCls} type="number" min="0" max={fields.vialsInitial} value={fields.vials} onChange={(e) => setField('vials', e.target.value)} />
               </Field>
             </div>
             <Field label="바이알당 세포 수">
-              <input className={inputCls} type="number" min="0" step="any" value={cellsPerVial} onChange={(e) => setCellsPerVial(e.target.value)} />
+              <input className={inputCls} type="number" min="0" step="any" value={fields.cellsPerVial} onChange={(e) => setField('cellsPerVial', e.target.value)} />
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="동결 배지">
-                <input className={inputCls} value={freezingMedium} onChange={(e) => setFreezingMedium(e.target.value)} />
+                <input className={inputCls} value={fields.freezingMedium} onChange={(e) => setField('freezingMedium', e.target.value)} />
               </Field>
               <Field label="공급자 로트">
-                <input className={inputCls} value={supplierLot} onChange={(e) => setSupplierLot(e.target.value)} />
+                <input className={inputCls} value={fields.supplierLot} onChange={(e) => setField('supplierLot', e.target.value)} />
               </Field>
             </div>
             <Field label="보관 위치">
-              <input className={inputCls} value={location} onChange={(e) => setLocation(e.target.value)} />
+              <input className={inputCls} value={fields.location} onChange={(e) => setField('location', e.target.value)} />
             </Field>
           </>
         ) : (
           <>
-            <VesselUsePicker value={vesselUse} legacyVessel={culture?.vessel} onChange={(use) => setVesselUse(use)} />
-            {!vesselUse && (
+            <VesselUsePicker
+              key={vesselRevision}
+              value={invalidVessel ? invalidVessel.previous : fields.vesselUse}
+              legacyVessel={culture?.vessel}
+              onChange={(value, _product, valid) => {
+                if (valid) {
+                  setInvalidVessel(null);
+                  setField('vesselUse', value);
+                } else {
+                  setInvalidVessel((current) => current ?? { previous: fields.vesselUse });
+                }
+              }}
+            />
+            {!invalidVessel && !fields.vesselUse && (
               <Field label="배양 용기 (직접 입력)">
-                <OptionCombobox category="vessel" value={vessel} onChange={setVessel} />
+                <OptionCombobox category="vessel" value={fields.vessel} onChange={(value) => setField('vessel', value)} />
               </Field>
             )}
             <Field label="연결 배양 조건">
-              <select className={inputCls} value={profile} onChange={(e) => setProfile(e.target.value)}>
+              <select className={inputCls} value={fields.profile} onChange={(e) => setField('profile', e.target.value)}>
                 <option value="">연결하지 않음</option>
                 {profiles.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -369,17 +450,20 @@ export function NodeDrawer({
           </>
         )}
         <Field label="메모">
-          <textarea className={inputCls} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <textarea className={inputCls} value={fields.notes} onChange={(e) => setField('notes', e.target.value)} />
         </Field>
         <div className="cell-info-actions">
-          <button className={primaryBtnCls} disabled={busy} onClick={() => void save()}>
+          <button type="button" className={primaryBtnCls} disabled={!dirty || busy} onClick={() => void save()}>
             정보 저장
           </button>
-          <button className={smallDangerBtnCls} onClick={() => (lot ? void removeLot() : setDialog('delete'))}>
+          <button type="button" className={smallDangerBtnCls} onClick={() => requestEditTransition(() => {
+            if (lot) void removeLot();
+            else setDialog('delete');
+          })}>
             {lot ? (lot.origin === 'frozen' ? '동결 취소 · stock 삭제' : 'stock 삭제') : culture?.parentLotId ? '해동 취소 · 배양 삭제' : '배양 삭제'}
           </button>
         </div>
-      </>}</SelectionDetails>
+      </fieldset>}</SelectionDetails>
       {lot && <LotRecoveryPanel key={lot.id} lot={lot} onSaved={onChanged} />}
       {culture && culture.plates.length > 1 && (
         <section className="cell-sel-plates" aria-label="plate 상태">
@@ -388,7 +472,7 @@ export function NodeDrawer({
             <button
               className={smallDangerBtnCls}
               disabled={culture.status !== 'active' || !culture.plates.some((p) => p.status === 'active')}
-              onClick={() => setDialog('plates')}
+              onClick={() => requestEditTransition(() => setDialog('plates'))}
             >
               plate 폐기
             </button>
@@ -412,7 +496,7 @@ export function NodeDrawer({
                 <li key={c.id}>
                   <article className="cell-rec" data-kind="thaw">
                     <header className="cell-rec-head">
-                      <button className="cell-text-button cell-rec-title" onClick={() => selectTarget(c.id)}>
+                      <button className="cell-text-button cell-rec-title" onClick={() => onSelect(c.id)}>
                         {c.label} · P{c.passage}
                       </button>
                       <span className="cell-chip" data-tone={CULTURE_TONES[c.status]}>

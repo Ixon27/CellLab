@@ -32,20 +32,28 @@ interface Props<N extends Node, E extends Edge> {
   onHideEndedChange(hide: boolean): void;
   displayActions?: ReactNode;
   onReceive(kind: 'lot' | 'culture'): void;
-  onActivateNode(node: N): string;
+  onShowSelection?: () => void;
+  selectionControls: string;
+  onShowJournal(): void;
+  journalControls: string;
+  onActivateNode(node: N, keepViewport: (id: string) => void): void;
   onActivateEdge(edge: E): void;
 }
 
 export function LineageGraphPanel<N extends Node, E extends Edge>({
-  nodes, edges, nodeTypes, emptyMessage, hideEnded, onHideEndedChange, displayActions, onReceive, onActivateNode, onActivateEdge,
+  nodes, edges, nodeTypes, emptyMessage, hideEnded, onHideEndedChange, displayActions, onReceive,
+  onShowSelection, selectionControls, onShowJournal, journalControls, onActivateNode, onActivateEdge,
 }: Props<N, E>) {
   const theme = useResolvedTheme();
   const { getViewport, setViewport, zoomIn, zoomOut } = useReactFlow<N, E>();
   const [ready, setReady] = useState(false);
   const [focused, setFocused] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [receiveOpen, setReceiveOpen] = useState(false);
   const toolsId = useId();
+  const receiveId = useId();
   const toolsButton = useRef<HTMLButtonElement>(null);
+  const receiveButton = useRef<HTMLButtonElement>(null);
   const expandButton = useRef<HTMLButtonElement>(null);
   const inlineMount = useRef<HTMLDivElement>(null);
   const focusMount = useRef<HTMLDivElement>(null);
@@ -55,6 +63,7 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
   const lastFrame = useRef<Frame | null>(null);
   const inlineView = useRef<(Frame & { viewport: Viewport }) | null>(null);
   const inlineHeight = useRef<number>();
+  const returnToSelection = useRef(false);
   const chosenOnCanvas = useRef<string>();
   const selected = useMemo(() => nodes.find((node) => node.selected), [nodes]);
   const target = selected ?? nodes[0];
@@ -62,11 +71,20 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
 
   useLayoutEffect(() => {
     (focused ? focusMount : inlineMount).current?.append(host);
+  }, [focused, host]);
+
+  useLayoutEffect(() => {
     if (!focused && inlineHeight.current !== undefined) {
       inlineHeight.current = undefined;
-      expandButton.current?.focus({ preventScroll: true });
+      if (returnToSelection.current) {
+        returnToSelection.current = false;
+        // The dialog restores its trigger in a microtask on unmount.
+        if (onShowSelection) requestAnimationFrame(onShowSelection);
+      } else {
+        expandButton.current?.focus({ preventScroll: true });
+      }
     }
-  }, [focused, host]);
+  }, [focused, onShowSelection]);
 
   useLayoutEffect(() => {
     const element = canvas.current;
@@ -116,10 +134,12 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
     if (lastFrame.current) inlineView.current = { ...lastFrame.current, viewport: getViewport() };
     inlineHeight.current = inlineMount.current?.offsetHeight;
     setToolsOpen(false);
+    setReceiveOpen(false);
     setFocused(true);
   };
   const collapse = () => {
     setToolsOpen(false);
+    setReceiveOpen(false);
     setFocused(false);
   };
   const recenter = () => {
@@ -133,13 +153,14 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
     }
   };
   const openReceive = (kind: 'lot' | 'culture') => {
-    toolsButton.current?.focus({ preventScroll: true });
-    setToolsOpen(false);
+    receiveButton.current?.focus({ preventScroll: true });
+    setReceiveOpen(false);
     onReceive(kind);
   };
   const activateNode = (node: N) => {
-    const next = onActivateNode(node);
-    chosenOnCanvas.current = next === anchor?.id ? undefined : next;
+    onActivateNode(node, (id) => {
+      chosenOnCanvas.current = id === anchor?.id ? undefined : id;
+    });
   };
   const canNavigate = ready && nodes.length > 0;
 
@@ -152,7 +173,19 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
         <Dialog
           title="배양 계보 크게 보기"
           onClose={collapse}
-          footer={(close) => <button type="button" className={primaryBtnCls} onClick={close} autoFocus>완료</button>}
+          footer={(close) => (
+            <>
+              {onShowSelection && (
+                <button type="button" className={smallBtnCls} aria-controls={selectionControls} onClick={() => {
+                  returnToSelection.current = true;
+                  close();
+                }}>
+                  선택 상세 보기
+                </button>
+              )}
+              <button type="button" className={primaryBtnCls} onClick={close} autoFocus>완료</button>
+            </>
+          )}
         >
           <div className="cell-graph-focus" ref={focusMount} />
         </Dialog>
@@ -160,11 +193,12 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
       {createPortal(
         <div className="cell-lineage-graph">
           <div onKeyDown={(event) => {
-            if (event.key === 'Escape' && toolsOpen && !focused) {
+            if (event.key === 'Escape' && (toolsOpen || receiveOpen)) {
               event.preventDefault();
               event.stopPropagation();
+              (receiveOpen ? receiveButton : toolsButton).current?.focus({ preventScroll: true });
               setToolsOpen(false);
-              toolsButton.current?.focus({ preventScroll: true });
+              setReceiveOpen(false);
             }
           }}>
             <div className="cell-panel-heading cell-graph-heading">
@@ -175,9 +209,25 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
                 className={smallGhostBtnCls}
                 aria-expanded={toolsOpen}
                 aria-controls={toolsId}
-                onClick={() => setToolsOpen((open) => !open)}
+                onClick={() => {
+                  setToolsOpen(!toolsOpen);
+                  setReceiveOpen(false);
+                }}
               >
-                보기 설정 · 입고 <ChevronDown size={13} aria-hidden />
+                보기 설정 <ChevronDown size={13} aria-hidden />
+              </button>
+              <button
+                type="button"
+                ref={receiveButton}
+                className={smallBtnCls}
+                aria-expanded={receiveOpen}
+                aria-controls={receiveId}
+                onClick={() => {
+                  setReceiveOpen(!receiveOpen);
+                  setToolsOpen(false);
+                }}
+              >
+                <Plus size={13} aria-hidden /> 입고
               </button>
               {!focused && (
                 <button type="button" ref={expandButton} className={primaryBtnCls} onClick={expand} aria-haspopup="dialog">
@@ -185,15 +235,13 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
                 </button>
               )}
             </div>
-            <div className="cell-graph-options" id={toolsId} hidden={!toolsOpen}>
-              <div role="group" aria-label="보기 설정">
-                <label><input type="checkbox" checked={hideEnded} onChange={(event) => onHideEndedChange(event.target.checked)} /> 종료된 배양 숨기기</label>
-                {displayActions}
-              </div>
-              <div role="group" aria-label="입고">
-                <button type="button" className={smallBtnCls} onClick={() => openReceive('lot')}><Plus size={13} aria-hidden /> stock 입고</button>
-                <button type="button" className={smallBtnCls} onClick={() => openReceive('culture')}><Plus size={13} aria-hidden /> 배양 상태로 입고</button>
-              </div>
+            <div role="group" aria-label="보기 설정" className="cell-graph-options" id={toolsId} hidden={!toolsOpen}>
+              <label><input type="checkbox" checked={hideEnded} onChange={(event) => onHideEndedChange(event.target.checked)} /> 종료된 배양 숨기기</label>
+              {displayActions}
+            </div>
+            <div role="group" aria-label="입고" className="cell-graph-options" id={receiveId} hidden={!receiveOpen}>
+              <button type="button" className={smallBtnCls} onClick={() => openReceive('lot')}><Plus size={13} aria-hidden /> stock 입고</button>
+              <button type="button" className={smallBtnCls} onClick={() => openReceive('culture')}><Plus size={13} aria-hidden /> 배양 상태로 입고</button>
             </div>
           </div>
           <div className="cell-graph-navigation" role="group" aria-label="계보 탐색">
@@ -203,8 +251,27 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
             <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={recenter} title={selected?.ariaLabel}>
               <LocateFixed size={14} aria-hidden /> {selected ? '선택 위치' : '읽기 위치'}
             </button>
+            {!focused && onShowSelection && (
+              <button
+                type="button"
+                className={`${smallBtnCls} cell-jump-to-selection`}
+                aria-controls={selectionControls}
+                onClick={onShowSelection}
+              >
+                선택 상세 보기
+              </button>
+            )}
+            {!focused && (
+              <button type="button" className={`${smallGhostBtnCls} cell-jump-to-selection`} aria-controls={journalControls} onClick={onShowJournal}>
+                날짜별 기록으로 이동
+              </button>
+            )}
           </div>
-          <div ref={canvas} className="cell-graph" onKeyDownCapture={(event) => {
+          <div ref={canvas} className="cell-graph" onWheelCapture={(event) => {
+            // Chromium can scroll the page on the compositor before dispatching a wheel event.
+            // If that moved the canvas under the pointer, don't apply the same delta again as zoom.
+            if (!event.cancelable) event.stopPropagation();
+          }} onKeyDownCapture={(event) => {
             if (event.key !== 'Enter' && event.key !== ' ') return;
             const element = event.target;
             if (!(element instanceof Element)) return;
@@ -236,6 +303,7 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
               onNodeClick={(_, node) => activateNode(node)}
               onEdgeClick={(_, edge) => onActivateEdge(edge)}
               minZoom={0.001}
+              panOnScroll={false}
               zoomOnScroll={canNavigate}
               preventScrolling={canNavigate}
               deleteKeyCode={null}

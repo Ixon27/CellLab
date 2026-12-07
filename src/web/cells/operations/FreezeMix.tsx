@@ -5,7 +5,7 @@ import { MAX_FREEZING_MEDIUM_X, type MediumProduct } from '../../../shared/lab-p
 import { ScientificInput } from '../../components/CellCounterFields';
 import { Field, inputCls, smallBtnCls } from '../../components/Dialog';
 import { MediumProductPicker } from '../../components/MediumProductPicker';
-import { FieldRow } from './common';
+import { FieldRow, RecordIssue } from './common';
 import './freeze.css';
 
 const ml = (v: number) => (v < 1 ? `${Number((v * 1000).toFixed(1))} µL` : `${Number(v.toFixed(3))} mL`);
@@ -113,12 +113,14 @@ export function freezeRequest(
   cells: { recoveredLiveCells: number; retainedCells: number; suspensionCellsPerMl: number | null },
 ) {
   const { allocation, targetCellsPerVial: target } = plan;
-  if (plan.error) throw new Error(plan.error);
-  if (!allocation || !target) throw new Error('회수한 생세포 수와 바이알당 세포 수·부피를 채우세요');
+  if (plan.error) throw new RecordIssue(plan.error, '[name="stock-strength"]');
+  if (!target) throw new RecordIssue('목표 stock 농도를 입력하세요.', '[aria-label="목표 stock 농도 앞자리"]');
+  if (!allocation) throw new RecordIssue('바이알당 부피를 확인하세요.', '[name="stock-volume"]');
   if (!Number.isInteger(plan.vials) || plan.vials < 1 || plan.vials > allocation.possibleVials)
-    throw new Error(allocation.possibleVials < 1 ? '바이알 1개를 채울 세포가 부족합니다' : `동결 바이알 수는 1–${allocation.possibleVials} 사이여야 합니다`);
-  if (!draft.medium.trim()) throw new Error('동결 배지를 고르거나 입력하세요');
-  if (!draft.location.trim()) throw new Error('동결 stock의 보관 위치를 입력하세요');
+    throw new RecordIssue(allocation.possibleVials < 1 ? '바이알 1개를 채울 세포가 부족합니다' : `동결 바이알 수는 1–${allocation.possibleVials} 사이여야 합니다`,
+      allocation.possibleVials < 1 ? '[aria-label="목표 stock 농도 앞자리"]' : '[aria-label="동결할 바이알 수"]');
+  if (!draft.medium.trim()) throw new RecordIssue('동결 배지를 고르거나 입력하세요', '[aria-label="동결 배지"]');
+  if (!draft.location.trim()) throw new RecordIssue('동결 stock의 보관 위치를 입력하세요', '[name="stock-location"]');
   return {
     vials: plan.vials,
     cellsPerVial: target,
@@ -184,11 +186,11 @@ export function FreezeStockFields({
           </div>
         </Field>
         <Field label="바이알당 부피 (mL)">
-          <input required type="number" min="0.000001" step="any" className={inputCls} value={draft.volumeMl} onChange={(e) => set({ volumeMl: e.target.value })} />
+          <input name="stock-volume" required type="number" min="0.000001" step="any" className={inputCls} value={draft.volumeMl} onChange={(e) => set({ volumeMl: e.target.value })} />
         </Field>
       </FieldRow>
       {plan.targetCellsPerVial !== null && <p className="mb-3 text-xs text-fg-muted">바이알당 {formatCount(plan.targetCellsPerVial)} cells</p>}
-      <Field label="동결 배지" hint="실험 용품에 '동결 배지'로 등록한 제품을 고르면 농도(X)와 DMSO %를 채웁니다.">
+      <Field label="동결 배지" hint="제품·용품에 '동결 배지'로 등록한 제품을 고르면 농도(X)와 DMSO %를 채웁니다.">
         <MediumProductPicker
           kind="freezing_medium"
           ariaLabel="동결 배지"
@@ -208,7 +210,7 @@ export function FreezeStockFields({
       </Field>
       <FieldRow>
         <Field label="동결 배지 농도 (X)" hint="1X = 바로 쓰는 완제품, 2X = 세포액과 1:1로 섞는 배지">
-          <input required type="number" min="1" max={MAX_FREEZING_MEDIUM_X} step="any" className={inputCls} value={draft.strengthX} onChange={(e) => set({ strengthX: e.target.value })} />
+          <input name="stock-strength" required type="number" min="1" max={MAX_FREEZING_MEDIUM_X} step="any" className={inputCls} value={draft.strengthX} onChange={(e) => set({ strengthX: e.target.value })} />
         </Field>
         <Field label="동결 배지 DMSO (%, 선택)">
           <input type="number" min="0" max="100" step="any" className={inputCls} value={draft.dmsoPct} onChange={(e) => set({ dmsoPct: e.target.value })} />
@@ -216,7 +218,7 @@ export function FreezeStockFields({
       </FieldRow>
       <FreezeRecipe plan={plan} draft={draft} retainedCells={retainedCells} max={max} onVials={(vials) => set({ vials })} />
       <Field label="보관 위치">
-        <input required className={inputCls} value={draft.location} onChange={(e) => set({ location: e.target.value })} />
+        <input name="stock-location" required className={inputCls} value={draft.location} onChange={(e) => set({ location: e.target.value })} />
       </Field>
     </>
   );

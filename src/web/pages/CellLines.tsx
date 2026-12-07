@@ -47,9 +47,8 @@ export function CellLines() {
   return (
     <div className="workbench-page">
       <PageHeader
-        eyebrow="Cell library"
         title="세포주"
-        note="세포주를 열어 배양 계보와 일별 기록을 이어가세요."
+        note="이름, 태그, 종으로 세포주를 찾고 계보와 기록을 엽니다."
         actions={
           <button className={primaryBtnCls} onClick={openRegistration}>
             <Plus size={14} />
@@ -155,6 +154,7 @@ export function CellLines() {
       {register && (
         <RegisterCellLineDialog
           onClose={closeRegistration}
+          onSaved={reload}
           onCreated={(line) => {
             closeRegistration();
             navigate(cellHref(`/cells/${line.id}`, q));

@@ -42,6 +42,7 @@ export function CellSidebarCultures({ cultures, lineId, nodeId, q, endedOpen, on
     <Link
       key={culture.id}
       className="workbench-nav"
+      title={culture.label}
       aria-current={nodeId === culture.id ? 'page' : undefined}
       href={cellHref(`/cells/${lineId}`, q, { tab: 'lineage', node: culture.id })}
     >

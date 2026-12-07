@@ -8,6 +8,7 @@ import { ExperimentCreateDialog } from '../components/ExperimentCreateDialog';
 import { useToast } from '../components/Toast';
 import { LoadError, PageHeader } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
+import { westernTimers } from '../state/western-timers';
 
 const STATUS: Record<WesternRunMeta['status'], { label: string; cls: string }> = {
   planned: { label: '계획', cls: 'bg-hover text-fg-muted' },
@@ -36,6 +37,7 @@ export function WesternList() {
     setBusy(true);
     try {
       await api(`/api/western/${id}`, { method: 'DELETE' });
+      westernTimers.removeRun(id);
       setDeletedIds((ids) => new Set(ids).add(id));
       setRemove(null);
     } catch (e) {
@@ -54,7 +56,7 @@ export function WesternList() {
   );
   return (
     <div className="workbench-page">
-      <PageHeader eyebrow="Immunoblot" title="Western blot" note="겔 조성부터 로딩·항체·단계 체크까지 한 실험씩 기록합니다." actions={newButton} />
+      <PageHeader title="Western blot" note="겔 조성부터 로딩·항체·단계 체크까지 한 실험씩 기록합니다." actions={newButton} />
       {error && <LoadError message={error} onRetry={reload} />}
       {!runs && loading && <p role="status" className="text-[13px] text-fg-muted">실험을 불러오는 중…</p>}
       {runs?.length === 0 && (

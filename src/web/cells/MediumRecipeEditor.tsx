@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { CultureExecutionPlan } from '../../shared/culture-plan';
 import { snapshotMediumProduct, type MediumProduct, type MediumProductKind, type MediumProductSnapshot } from '../../shared/lab-products';
 import { btnCls, dangerBtnCls, inputCls } from '../components/Dialog';
+import { DraftNumber } from '../components/DraftNumber';
 import { ConfirmedBadge, MediumProductPicker, productDetailText, type MediumProductChoice } from '../components/MediumProductPicker';
 import { MediumProductDialog } from '../lab-products/MediumProductDialog';
 import { useMediumProducts } from '../state/lab-products';
@@ -105,10 +106,12 @@ export function MediumRecipeEditor({ recipe, onChange }: { recipe: Recipe | null
           </button>
         </div>
       </fieldset>
-      <p className="text-xs text-fg-muted">
-        각 첨가 성분의 최종 부피 비율을 입력합니다. 전체 비율 합은 100% 미만이어야 하며 나머지는 기본 배지입니다 (현재 첨가 합계 {Number(total.toFixed(4))}%).
-        부피는 항상 mL로 계산합니다. 제품의 농도를 확인함으로 등록한 경우에만 최종 농도(U/mL, µg/mL 등)를 표시합니다.
-      </p>
+      <div className="space-y-1 text-xs text-fg-muted">
+        <p>부피는 항상 mL로 표시합니다. 확인된 제품 농도만 최종 농도 표시에 사용합니다.</p>
+        <p role="status" className={total >= 100 ? 'text-warning' : undefined}>
+          첨가 성분 합계 {Number(total.toFixed(4))}%{total >= 100 && ' · 전체 비율 합은 100% 미만이어야 저장할 수 있습니다.'}
+        </p>
+      </div>
       {recipe.components.map((c, ci) => (
         <fieldset key={c.id} className="grid gap-3 rounded-lg border border-line p-3">
           <legend className="text-sm">조성 성분 {ci + 1}</legend>
@@ -124,15 +127,8 @@ export function MediumRecipeEditor({ recipe, onChange }: { recipe: Recipe | null
           )}
           <label className="grid gap-1 text-sm">
             최종 부피 비율 (%)
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="any"
-              className={inputCls}
-              value={c.percent}
-              onChange={(e) => setComponent(ci, { ...c, percent: Number(e.target.value) })}
-            />
+            <DraftNumber managed min={0} max={100} step="any" className={inputCls} value={c.percent}
+              onCommit={(percent) => { if (percent !== null) setComponent(ci, { ...c, percent }); }} />
           </label>
           {c.product ? (
             <label className="flex items-center gap-2 text-sm">
@@ -156,20 +152,15 @@ export function MediumRecipeEditor({ recipe, onChange }: { recipe: Recipe | null
                   {(['label', 'value', 'unit'] as const).map((key) => (
                     <label key={key} className="grid gap-1 text-xs">
                       {{ label: 'Stock 내 성분', value: 'Stock 농도', unit: '농도 단위' }[key]}
-                      <input
-                        className={inputCls}
-                        type={key === 'value' ? 'number' : 'text'}
-                        step="any"
-                        value={ingredient[key]}
-                        onChange={(e) =>
-                          setComponent(ci, {
-                            ...c,
-                            stockIngredients: c.stockIngredients.map((item, i) =>
-                              i === ii ? { ...item, [key]: key === 'value' ? Number(e.target.value) : e.target.value } : item,
-                            ),
-                          })
-                        }
-                      />
+                      {key === 'value' ? (
+                        <DraftNumber managed className={inputCls} step="any" value={ingredient.value} onCommit={(value) => {
+                          if (value !== null) setComponent(ci, { ...c, stockIngredients: c.stockIngredients.map((item, i) => i === ii ? { ...item, value } : item) });
+                        }} />
+                      ) : (
+                        <input className={inputCls} value={ingredient[key]} onChange={(e) => setComponent(ci, {
+                          ...c, stockIngredients: c.stockIngredients.map((item, i) => i === ii ? { ...item, [key]: e.target.value } : item),
+                        })} />
+                      )}
                     </label>
                   ))}
                   <button className={dangerBtnCls} onClick={() => setComponent(ci, { ...c, stockIngredients: c.stockIngredients.filter((_, i) => i !== ii) })}>

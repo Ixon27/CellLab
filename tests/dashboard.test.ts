@@ -23,14 +23,15 @@ interface CultureExample {
   alerts: boolean;
 }
 
-function renderDashboard(recentExperiments: DashboardRecentExperiment[], examples: CultureExample[] = []) {
+function renderDashboard(recentExperiments: DashboardRecentExperiment[], examples: CultureExample[] = [], remaining: number[] = []) {
   const activeCultures = examples.map(({ id, observation, alerts }) => ({
     id, label: `보관 기록 ${id}`, lineId: 'line A', lineName: '자료 보관함', passage: 7, vessel: '보관함 B',
     startedAt: '2026-10-01T12:00:00Z', daysInCulture: 2, lastLog: null, lastConfluency: observation,
     daysSinceFeed: 2, feedOverdue: alerts, overPassage: alerts,
   }));
+  const lowStock = remaining.map((vialsRemaining, i) => ({ lineId: 'line A', lotId: `lot-${i}`, label: `재고 ${i}`, lineName: '자료 보관함', vialsRemaining }));
   vi.mocked(useApiResource).mockReturnValue({
-    data: { activeCultures, lowStock: [], recentExperiments }, error: null, loading: false, reload: () => {},
+    data: { activeCultures, lowStock, recentExperiments }, error: null, loading: false, reload: () => {},
   });
   return renderToStaticMarkup(createElement(Router, { ssrPath: '/', children: createElement(Dashboard) }));
 }
@@ -58,8 +59,8 @@ describe('대시보드 최근 실험 기록', () => {
 
 it('활성 배양의 실제 0%와 관찰 날짜·두 알림을 보존하고 미기록과 구분한다', () => {
   const page = parse(renderDashboard([], [
-    { id: 'A&B', observation: { pct: 0, at: '2026-10-03T12:00:00Z' }, alerts: true },
     { id: 'C', observation: null, alerts: false },
+    { id: 'A&B', observation: { pct: 0, at: '2026-10-03T12:00:00Z' }, alerts: true },
   ]));
   const rows = page.querySelectorAll('[data-dashboard-culture]');
   const first = rows.find(row => row.textContent.includes('보관 기록 A&B'))!;
@@ -72,5 +73,17 @@ it('활성 배양의 실제 0%와 관찰 날짜·두 알림을 보존하고 미�
   expect(second.textContent).toContain('관찰 기록 없음');
   expect(second.textContent).not.toContain('0%');
   expect(second.querySelector('time')).toBeNull();
-  expect(second.textContent).toContain('알림 없음');
+  expect(rows[0]).toBe(first);
+  expect(first.closest('section')?.getAttribute('aria-label')).toBe('확인할 배양');
+  expect(second.textContent).not.toContain('알림 없음');
+});
+
+it('1–2개 남은 재고와 소진 이력의 링크를 겹치지 않게 구분한다', () => {
+  const section = parse(renderDashboard([], [], [0, 1, 2])).querySelector('[aria-labelledby=\"dashboard-stock\"]')!;
+  const history = section.querySelector('details')!;
+  expect(history.hasAttribute('open')).toBe(false);
+  expect(history.querySelector('a')?.getAttribute('href')).toContain('node=lot-0');
+  expect(section.querySelectorAll('a').filter(a => !a.closest('details')).map(a => a.textContent)).toEqual([
+    expect.stringContaining('남은 1 바이알'), expect.stringContaining('남은 2 바이알'),
+  ]);
 });

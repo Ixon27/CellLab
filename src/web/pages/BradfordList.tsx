@@ -31,7 +31,7 @@ export function BradfordList() {
   );
   return (
     <div className="workbench-page">
-      <PageHeader eyebrow="Protein assay" title="단백질 정량" note="Bradford · BCA 표준곡선으로 시료 농도를 구하고 Western 로딩으로 넘깁니다." actions={newButton} />
+      <PageHeader title="단백질 정량" note="Bradford · BCA 표준곡선으로 시료 농도를 구하고 Western 로딩으로 넘깁니다." actions={newButton} />
       {items && items.length > 0 && (
         <div className="workbench-panel divide-y divide-line">
           {items.map((item) => (

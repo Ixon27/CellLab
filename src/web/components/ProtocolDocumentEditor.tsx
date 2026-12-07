@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { EditorState } from '@tiptap/pm/state';
 import { useLocation } from 'wouter';
+import { useSearch } from 'wouter/use-browser-location';
+import { cellDetailHref } from '../cells/detail-location';
 import { SOP_VARIABLES } from '../../shared/sop';
+import { requestEditTransition } from '../state/edit-transition';
 import { prepareProtocolDocument, protocolDocumentExtensions, serializeProtocolDocument, type PreparedProtocolDocument } from './protocol-document-codec';
 import { protocolStepTransaction, type ProtocolStepAction } from './protocol-document-steps';
 import './protocol-document.css';
@@ -14,7 +18,8 @@ export interface ProtocolDocumentEditorProps {
 }
 
 export function ProtocolDocumentEditor({ value, onChange, cellLineId }: ProtocolDocumentEditorProps) {
-  const [, navigate] = useLocation();
+  const [path, navigate] = useLocation();
+  const search = useSearch();
   const initial = useRef<PreparedProtocolDocument | null>(null);
   if (!initial.current) initial.current = prepareProtocolDocument(value);
   const [mode, setMode] = useState<'visual' | 'raw'>(initial.current.document ? 'visual' : 'raw');
@@ -25,16 +30,25 @@ export function ProtocolDocumentEditor({ value, onChange, cellLineId }: Protocol
   const [link, setLink] = useState('');
   const [variable, setVariable] = useState('');
   const current = useRef(value);
+  const visualBase = useRef<{ doc: ProseMirrorNode; markdown: string } | null>(null);
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const [extensions] = useState(protocolDocumentExtensions);
-  const callbacks = useRef({ onChange, cellLineId, navigate });
-  callbacks.current = { onChange, cellLineId, navigate };
+  const callbacks = useRef({ onChange, cellLineId, navigate, path, search });
+  callbacks.current = { onChange, cellLineId, navigate, path, search };
 
   function openCondition() {
     const context = callbacks.current;
-    if (context.cellLineId) context.navigate(`/cells/${encodeURIComponent(context.cellLineId)}?tab=profiles`);
-    else setNotice('이 문서는 공용 템플릿입니다. 연결 조건은 세포주를 선택한 뒤 해당 세포주의 배양 조건에서 설정하세요. 템플릿에는 실제 조건값을 넣지 않습니다.');
+    if (!context.cellLineId) {
+      setNotice('이 문서는 공용 템플릿입니다. 연결 조건은 세포주를 선택한 뒤 해당 세포주의 배양 조건에서 설정하세요. 템플릿에는 실제 조건값을 넣지 않습니다.');
+      return;
+    }
+    const ownPath = `/cells/${encodeURIComponent(context.cellLineId)}`;
+    const cellSearch = context.path === ownPath || context.path === `${ownPath}/`
+      ? context.search
+      : new URLSearchParams(context.search).get('cellSearch') ?? '';
+    const href = cellDetailHref(context.cellLineId, cellSearch, 'profiles');
+    requestEditTransition(() => context.navigate(href));
   }
 
   const editor = useEditor({
@@ -62,9 +76,11 @@ export function ProtocolDocumentEditor({ value, onChange, cellLineId }: Protocol
         },
       },
     },
-    onUpdate({ editor: updated }) {
+    onUpdate({ editor: updated, transaction }) {
       if (modeRef.current !== 'visual') return;
-      const next = serializeProtocolDocument(updated.getJSON());
+      // Undo back to the loaded document must also restore its exact Markdown spelling.
+      const base = visualBase.current ??= { doc: transaction.before, markdown: current.current };
+      const next = base.doc.eq(updated.state.doc) ? base.markdown : serializeProtocolDocument(updated.getJSON());
       current.current = next;
       callbacks.current.onChange(next);
     },
@@ -75,6 +91,7 @@ export function ProtocolDocumentEditor({ value, onChange, cellLineId }: Protocol
     // A genuine external replacement (restore/cancel), not our own controlled-value echo.
     const replacement = prepareProtocolDocument(value);
     current.current = value;
+    visualBase.current = null;
     setRawValue(value);
     setWarning(replacement.warning);
     setNotice('');
@@ -101,6 +118,7 @@ export function ProtocolDocumentEditor({ value, onChange, cellLineId }: Protocol
       doc: editor.schema.nodeFromJSON(prepared.document),
       plugins: editor.state.plugins,
     }));
+    visualBase.current = null;
     modeRef.current = 'visual';
     setMode('visual');
     setPanel(null);

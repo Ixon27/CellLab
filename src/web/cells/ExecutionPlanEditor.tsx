@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { PLAN_STAGE_LABELS, PLAN_STATUS_LABELS } from '../../shared/culture-plan';
 import type { CultureExecutionPlan, PlanCondition, PlanSource, PlanStage, PlanStatus } from '../../shared/culture-plan';
-import { btnCls, dangerBtnCls, inputCls } from '../components/Dialog';
+import { Dialog, btnCls, dangerBtnCls, solidDangerBtnCls, inputCls } from '../components/Dialog';
 import { MediumRecipeEditor } from './MediumRecipeEditor';
 
 const stages = Object.keys(PLAN_STAGE_LABELS) as PlanStage[];
@@ -34,6 +35,7 @@ export function ExecutionPlanEditor({
   onChange(value: CultureExecutionPlan | null): void;
 }) {
   const plan = value;
+  const [remove, setRemove] = useState<'plan' | 'recipe'>();
   function condition(index: number, patch: Partial<PlanCondition>) {
     if (plan) onChange({ ...plan, conditions: plan.conditions.map((c, i) => (i === index ? { ...c, ...patch } : c)) });
   }
@@ -49,14 +51,14 @@ export function ExecutionPlanEditor({
             실행 계획 작성
           </button>
         ) : (
-          <button className={dangerBtnCls} onClick={() => onChange(null)}>
+          <button className={dangerBtnCls} onClick={() => setRemove('plan')}>
             실행 계획 제거
           </button>
         )}
       </div>
       <p className="text-sm text-fg-muted">
-        기본 비교 항목과 별도로 같은 조건 세트에 저장됩니다. 확인되지 않은 절차나 수치는 빈칸으로 두고, 근거의 범위와 실험실 결정을
-        구분하세요. 제거·수정은 아래 저장 버튼으로 반영됩니다.
+        기본 비교 항목과 별도로 같은 조건 세트에 저장됩니다. 출처별 근거와 기록 상태를 함께 확인할 수 있습니다.
+        제거·수정은 조건 세트의 저장 버튼을 눌러야 반영됩니다.
       </p>
       {plan && (
         <>
@@ -99,12 +101,12 @@ export function ExecutionPlanEditor({
                           <div key={i} className="mb-2">
                             <div>
                               {sourceLabels[s.kind]} ·{' '}
-                              {s.url ? (
+                              {s.url && /^https?:\/\//i.test(s.url) ? (
                                 <a href={s.url} target="_blank" rel="noreferrer" className="text-accent underline">
-                                  {s.label}
+                                  {s.label.trim() || '등록된 원문 열기'}
                                 </a>
                               ) : (
-                                s.label
+                                s.label.trim() || '출처 이름 미등록'
                               )}
                             </div>
                             <blockquote className="whitespace-pre-wrap text-xs text-fg-muted">{s.quote || '근거 문장 미입력'}</blockquote>
@@ -311,7 +313,11 @@ export function ExecutionPlanEditor({
                 <input
                   type="checkbox"
                   checked={!!plan.mediumRecipe}
-                  onChange={(e) => onChange({ ...plan, mediumRecipe: e.target.checked ? { baseLabel: '', components: [] } : null })}
+                  onChange={(e) => {
+                    if (e.target.checked) onChange({ ...plan, mediumRecipe: { baseLabel: '', components: [] } });
+                    else if (plan.mediumRecipe?.baseLabel || plan.mediumRecipe?.components.length) setRemove('recipe');
+                    else onChange({ ...plan, mediumRecipe: null });
+                  }}
                 />
                 배지 조제 계산 사용
               </label>
@@ -319,6 +325,18 @@ export function ExecutionPlanEditor({
             </div>
           </details>
         </>
+      )}
+      {remove && plan && (
+        <Dialog title={remove === 'plan' ? '실행 계획 제거' : '배지 조제 계산 설정 제거'}
+          onClose={() => setRemove(undefined)} footer={(close) => <>
+            <button className={btnCls} onClick={close}>취소</button>
+            <button className={solidDangerBtnCls} onClick={() => {
+              onChange(remove === 'plan' ? null : { ...plan, mediumRecipe: null });
+              setRemove(undefined);
+            }}>제거</button>
+          </>}>
+          <p className="text-sm">현재 편집 중인 설정을 제거합니다. 조건 세트를 저장해야 반영됩니다.</p>
+        </Dialog>
       )}
     </section>
   );

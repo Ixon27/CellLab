@@ -1,56 +1,10 @@
-import type { CellLineDto } from '../../shared/cell-line';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { BANK_TO_DATABASE } from '../../shared/catalog';
 import { OptionCombobox } from '../components/OptionCombobox';
 import { ScientificInput } from '../components/CellCounterFields';
 import { inputCls } from '../components/Dialog';
+import type { LineFormFields } from './cell-line-draft';
 
-export type LineForm = Pick<
-  CellLineDto,
-  | 'name'
-  | 'species'
-  | 'tissue'
-  | 'disease'
-  | 'category'
-  | 'sex'
-  | 'growthMode'
-  | 'sourceBank'
-  | 'catalogNo'
-  | 'providerUrl'
-  | 'providers'
-  | 'doublingTime'
-  | 'caution'
-  | 'biosafety'
-  | 'maxPassage'
-  | 'stockCellsPerMl'
-  | 'passageCellsPerCm2'
-  | 'tags'
-  | 'notes'
-  | 'synonyms'
-  | 'cellosaurusAc'
->;
-export const emptyLine: LineForm = {
-  name: '',
-  species: null,
-  tissue: null,
-  disease: null,
-  category: null,
-  sex: null,
-  growthMode: 'adherent',
-  sourceBank: null,
-  catalogNo: null,
-  providerUrl: null,
-  providers: [],
-  doublingTime: null,
-  caution: null,
-  biosafety: null,
-  maxPassage: null,
-  stockCellsPerMl: null,
-  passageCellsPerCm2: null,
-  tags: [],
-  notes: '',
-  synonyms: [],
-  cellosaurusAc: null,
-};
 const textFields = [
   ['name', '이름'],
   ['cellosaurusAc', 'Cellosaurus 등록번호'],
@@ -64,13 +18,32 @@ const textFields = [
   ['doublingTime', '배가 시간'],
   ['biosafety', '생물안전등급'],
 ] as const;
-export function CellLineInfoForm({ value, onChange }: { value: LineForm; onChange(v: LineForm): void }) {
+export function CellLineInfoForm({ value, onChange, nameError }: {
+  value: LineFormFields;
+  onChange(value: LineFormFields): void;
+  nameError: boolean;
+}) {
+  const nameInput = useRef<HTMLInputElement>(null);
+  const nameErrorId = useId();
+  useLayoutEffect(() => {
+    if (nameError && !nameInput.current?.closest('fieldset:disabled')) nameInput.current?.focus();
+  }, [nameError]);
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       {textFields.map(([key, label]) => (
         <label key={key} className="grid gap-1 text-sm">
           {label}
-          <input className={inputCls} value={value[key] ?? ''} onChange={(e) => onChange({ ...value, [key]: e.target.value })} />
+          <input
+            ref={key === 'name' ? nameInput : undefined}
+            name={key === 'name' ? 'cell-line-name' : undefined}
+            required={key === 'name'}
+            aria-invalid={key === 'name' && nameError ? true : undefined}
+            aria-describedby={key === 'name' && nameError ? nameErrorId : undefined}
+            className={inputCls}
+            value={value[key] ?? ''}
+            onChange={(e) => onChange({ ...value, [key]: e.target.value })}
+          />
+          {key === 'name' && nameError && <span id={nameErrorId} role="alert" className="text-danger">세포주 이름을 입력하세요.</span>}
         </label>
       ))}
       <label className="grid gap-1 text-sm">
@@ -131,16 +104,18 @@ export function CellLineInfoForm({ value, onChange }: { value: LineForm; onChang
         태그 (쉼표로 구분)
         <input
           className={inputCls}
-          value={value.tags.join(', ')}
-          onChange={(e) => onChange({ ...value, tags: e.target.value.split(',').map((t) => t.trim()) })}
+          name="cell-line-tags"
+          value={value.tags}
+          onChange={(e) => onChange({ ...value, tags: e.target.value })}
         />
       </label>
       <label className="grid gap-1 text-sm">
         별칭 (쉼표로 구분)
         <input
           className={inputCls}
-          value={value.synonyms.join(', ')}
-          onChange={(e) => onChange({ ...value, synonyms: e.target.value.split(',').map((t) => t.trim()) })}
+          name="cell-line-synonyms"
+          value={value.synonyms}
+          onChange={(e) => onChange({ ...value, synonyms: e.target.value })}
         />
       </label>
       <label className="grid gap-1 text-sm sm:col-span-2">

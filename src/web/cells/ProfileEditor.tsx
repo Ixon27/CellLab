@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ProfileDto, SourceRef } from '../../shared/cell-line';
 import type { CultureExecutionPlan } from '../../shared/culture-plan';
 import { validateExecutionPlan } from '../../shared/culture-plan';
@@ -9,9 +9,32 @@ import { SourceRefDetails } from './SourceRefDetails';
 import type { CultureProfileFields } from '../../shared/culture';
 import { api } from '../api';
 import { OptionCombobox, OptionMultiSelect } from '../components/OptionCombobox';
-import { btnCls, primaryBtnCls, dangerBtnCls, inputCls } from '../components/Dialog';
+import { DraftNumber } from '../components/DraftNumber';
+import { Dialog, btnCls, primaryBtnCls, dangerBtnCls, solidDangerBtnCls, inputCls } from '../components/Dialog';
 import { useToast } from '../components/Toast';
 import { invalidateCatalog } from '../state/catalog';
+import { usePendingEdit } from '../state/edit-transition';
+import './profile-workspace.css';
+
+type ProfileValues = Pick<ProfileDto, 'name' | 'fields' | 'sourceRefs'> & { executionPlan: CultureExecutionPlan | null };
+
+function profileValues(profile?: ProfileDto): ProfileValues {
+  return {
+    name: profile?.name ?? '새 배양 조건',
+    fields: profile?.fields ?? {},
+    executionPlan: profile?.executionPlan ?? null,
+    sourceRefs: profile?.sourceRefs ?? [],
+  };
+}
+
+function sameValues(a: ProfileValues, b: ProfileValues) {
+  return a.name === b.name &&
+    (a.fields === b.fields || JSON.stringify(a.fields) === JSON.stringify(b.fields)) &&
+    (a.executionPlan === b.executionPlan || JSON.stringify(a.executionPlan) === JSON.stringify(b.executionPlan)) &&
+    (a.sourceRefs === b.sourceRefs || JSON.stringify(a.sourceRefs) === JSON.stringify(b.sourceRefs));
+}
+const EMPTY_CHIPS: string[] = [];
+
 export function ProfileEditor({
   lineId,
   profiles,
@@ -25,24 +48,72 @@ export function ProfileEditor({
   onSelect(id: string): void;
   onChanged(): void;
 }) {
-  const selected = profiles.find((p) => p.id === selectedId) ?? profiles[0];
-  const [name, setName] = useState('');
-  const [fields, setFields] = useState<CultureProfileFields>({});
-  const [executionPlan, setExecutionPlan] = useState<CultureExecutionPlan | null>(null);
-  const [sourceRefs, setSourceRefs] = useState<SourceRef[]>([]);
+  const [savedList, setSavedList] = useState<{ previous: ProfileDto[]; next: ProfileDto[] }>();
+  const list = savedList?.previous === profiles ? savedList.next : profiles;
+  const selected = list.find((p) => p.id === selectedId) ?? list[0];
+  const [baseline, setBaseline] = useState<ProfileDto | undefined>(selected);
+  const [draft, setDraft] = useState(() => profileValues(selected));
+  const { name, fields, executionPlan, sourceRefs } = draft;
+  const setName = (value: string) => setDraft((old) => ({ ...old, name: value }));
+  const setFields = (value: CultureProfileFields) => setDraft((old) => ({ ...old, fields: value }));
+  const setExecutionPlan = (value: CultureExecutionPlan | null) => setDraft((old) => ({ ...old, executionPlan: value }));
+  const setSourceRefs = (value: SourceRef[]) => setDraft((old) => ({ ...old, sourceRefs: value }));
+  const editing = useRef<HTMLFieldSetElement>(null);
+  const [numberPending, setNumberPending] = useState(false);
+  const [resetKey, setResetKey] = useState(0);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const mutation = useRef(false);
+  const [error, setError] = useState('');
+  const [confirm, setConfirm] = useState<'delete' | 'restore' | null>(null);
+  const [evidence, setEvidence] = useState<{ title: string; field: SourceRef['field'] }>();
+  const baselineValues = useMemo(() => profileValues(baseline), [baseline]);
+  const dirty = numberPending || !sameValues(draft, baselineValues);
+  const stored = list.find((p) => p.id === baseline?.id);
+  const refreshed = !!stored && dirty && !sameValues(profileValues(stored), baselineValues);
+
   useEffect(() => {
-    setName(selected?.name ?? '새 배양 조건');
-    setFields(selected?.fields ?? {});
-    setExecutionPlan(selected?.executionPlan ?? null);
-    setSourceRefs(selected?.sourceRefs ?? []);
-  }, [selected]);
+    if (dirty || busy || baseline === selected) return;
+    setBaseline(selected);
+    setDraft(profileValues(selected));
+    setError('');
+  }, [baseline, busy, dirty, selected]);
+
+  function load(profile: ProfileDto | undefined, resetInputs = true) {
+    setBaseline(profile);
+    setDraft(profileValues(profile));
+    setNumberPending(false);
+    setError('');
+    if (resetInputs) setResetKey((key) => key + 1);
+  }
+
+  useLayoutEffect(() => {
+    const form = editing.current;
+    if (!form) return;
+    const update = () => setNumberPending(!!form.querySelector('input[data-number-pending]'));
+    const observer = new MutationObserver(update);
+    observer.observe(form, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-number-pending'] });
+    update();
+    return () => observer.disconnect();
+  }, [baseline?.id, resetKey]);
   // 저장된 값에서 바뀐 항목에 붙은 문헌 근거는 더 이상 그 값의 근거가 아니므로 저장할 때 제거한다.
   const isStale = (ref: SourceRef) =>
-    isAdoptedRef(ref) && normalizeFieldValue(fields[ref.field] ?? null) !== normalizeFieldValue(selected?.fields[ref.field] ?? null);
+    isAdoptedRef(ref) && normalizeFieldValue(fields[ref.field] ?? null) !== normalizeFieldValue(baseline?.fields[ref.field] ?? null);
   async function save(copy = false) {
+    if (mutation.current) return false;
+    const badInput = editing.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
+    if (badInput) {
+      for (let node = badInput.parentElement; node && node !== editing.current; node = node.parentElement) {
+        if (node instanceof HTMLDetailsElement) node.open = true;
+      }
+      badInput.focus();
+      badInput.reportValidity();
+      setError('입력값을 확인한 후 저장하세요.');
+      return false;
+    }
+    mutation.current = true;
     setBusy(true);
+    setError('');
     try {
       const plan = executionPlan ? validateExecutionPlan({
         ...executionPlan,
@@ -50,42 +121,71 @@ export function ProfileEditor({
           ...step, recordLabels: step.recordLabels.map((label) => label.trim()).filter(Boolean),
         }])),
       }) : null;
-      const p = await api<ProfileDto>(selected && !copy ? `/api/profiles/${selected.id}` : `/api/cell-lines/${lineId}/profiles`, {
-        method: selected && !copy ? 'PUT' : 'POST',
-        json: { name: copy ? `${name} 복제` : name, fields, sourceRefs: sourceRefs.filter((r) => !isStale(r)), executionPlan: plan, ...(selected && !copy ? {} : { origin: selected?.origin ?? 'manual' }) },
+      const updating = copy ? undefined : baseline?.id;
+      const p = await api<ProfileDto>(updating ? `/api/profiles/${updating}` : `/api/cell-lines/${lineId}/profiles`, {
+        method: updating ? 'PUT' : 'POST',
+        json: { name: copy ? `${name} 복제` : name, fields, sourceRefs: sourceRefs.filter((r) => !isStale(r)), executionPlan: plan, ...(updating ? {} : { origin: baseline?.origin ?? 'manual' }) },
       });
+      const next = list.some((row) => row.id === p.id) ? list.map((row) => row.id === p.id ? p : row) : [p, ...list];
+      setSavedList({ previous: profiles, next });
+      load(p, !updating);
       for (const f of CULTURE_FIELDS) if (f.catalog) invalidateCatalog(f.catalog);
       onChanged();
-      onSelect(p.id);
+      if (!updating) onSelect(p.id);
       toast('배양 조건을 저장했습니다');
+      return true;
     } catch (e) {
-      toast(String(e), { tone: 'error' });
+      setError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
+      mutation.current = false;
       setBusy(false);
     }
   }
+  const guard = usePendingEdit({ dirty, save, discard: () => load(stored ?? selected), label: '배양 조건' });
+
   async function action(kind: 'activate' | 'delete') {
-    if (!selected) return;
+    if (!baseline || mutation.current) return;
+    mutation.current = true;
     setBusy(true);
+    setError('');
     try {
-      await api(`/api/profiles/${selected.id}${kind === 'activate' ? '/activate' : ''}`, {
-        method: kind === 'activate' ? 'POST' : 'DELETE',
-      });
+      if (kind === 'activate') {
+        const active = await api<ProfileDto>(`/api/profiles/${baseline.id}/activate`, { method: 'POST' });
+        const next = list.map((row) => row.id === active.id ? active : row.isActive ? { ...row, isActive: false } : row);
+        setSavedList({ previous: profiles, next });
+        load(active, false);
+      } else {
+        await api(`/api/profiles/${baseline.id}`, { method: 'DELETE' });
+        const next = list.filter((row) => row.id !== baseline.id);
+        const fallback = next.find((row) => row.isActive) ?? next[0];
+        setSavedList({ previous: profiles, next });
+        load(fallback);
+        if (fallback) onSelect(fallback.id);
+        setConfirm(null);
+      }
       onChanged();
+      toast(kind === 'activate' ? '배양 조건을 활성화했습니다' : '배양 조건을 삭제했습니다');
     } catch (e) {
-      toast(String(e), { tone: 'error' });
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
+      mutation.current = false;
       setBusy(false);
     }
   }
   return (
-    <div className="grid gap-5 md:grid-cols-[220px_1fr]">
+    <div className="grid min-w-0 gap-5 md:grid-cols-[220px_minmax(0,1fr)]">
       <aside className="grid content-start gap-2">
-        {profiles.map((p) => (
+        {list.map((p) => (
           <button
             key={p.id}
-            className={`rounded-lg border p-3 text-left ${selected?.id === p.id ? 'border-accent bg-accent-soft' : 'border-line'}`}
-            onClick={() => onSelect(p.id)}
+            data-profile-id={p.id}
+            className={`rounded-lg border p-3 text-left ${baseline?.id === p.id ? 'border-accent bg-accent-soft' : 'border-line'}`}
+            aria-current={baseline?.id === p.id ? 'true' : undefined}
+            disabled={busy}
+            onClick={() => {
+              if (baseline?.id !== p.id) guard(() => { load(p); onSelect(p.id); });
+            }}
           >
             {p.name}
             <div className="text-xs text-fg-muted">
@@ -95,7 +195,20 @@ export function ProfileEditor({
           </button>
         ))}
       </aside>
-      <div className="grid gap-4">
+      <div className="grid min-w-0 gap-4">
+        <div className="profile-workspace-bar space-y-1.5 rounded-lg border border-line bg-surface p-2.5 shadow-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className={`mr-auto text-xs ${dirty ? 'text-warning' : 'text-fg-muted'}`} role="status">
+              {busy ? '처리 중…' : dirty ? '저장하지 않은 변경사항' : baseline ? '저장됨' : '아직 저장되지 않은 조건 세트'}
+            </p>
+            <button className={primaryBtnCls} disabled={busy || (!!baseline && !dirty)} onClick={() => void save()}>저장</button>
+            {dirty && <button className={btnCls} disabled={busy} onClick={() => setConfirm('restore')}>저장된 내용 복원</button>}
+            <button className={btnCls} disabled={busy} onClick={() => guard(onChanged)}>다시 불러오기</button>
+          </div>
+          {refreshed && <p className="text-xs text-warning">저장된 내용이 다른 곳에서 바뀌었습니다. 현재 편집은 유지됩니다.</p>}
+          {error && confirm !== 'delete' && <p role="alert" className="text-xs text-danger">{error}</p>}
+        </div>
+        <fieldset key={`${baseline?.id ?? ''}-${resetKey}`} ref={editing} disabled={busy} aria-label="배양 조건 편집" className="grid min-w-0 gap-4">
         <label className="grid gap-1 text-sm">
           조건 세트 이름
           <input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} />
@@ -105,19 +218,13 @@ export function ProfileEditor({
             const v = fields[def.key];
             const refs = sourceRefs.filter((r) => r.field === def.key);
             return (
-              <label className="grid gap-1 text-sm" key={def.key}>
-                <span>
-                  {def.label} {def.unit && `(${def.unit})`}{' '}
-                  {refs.length > 0 && (
-                    <span tabIndex={0} aria-label="출처 근거" title={refs.map((r) => `${r.sourceLabel}\n${r.quote}`).join('\n\n')}>
-                      ⓘ
-                    </span>
-                  )}
-                </span>
+              <div className="grid content-start gap-1 text-sm" key={def.key}>
+                <label className="grid gap-1">
+                  <span>{def.label} {def.unit && `(${def.unit})`}</span>
                 {def.type === 'list' && def.catalog ? (
                   <OptionMultiSelect
                     category={def.catalog}
-                    value={Array.isArray(v) ? v : []}
+                    value={Array.isArray(v) ? v : EMPTY_CHIPS}
                     onChange={(value) => setFields({ ...fields, [def.key]: value })}
                   />
                 ) : def.catalog ? (
@@ -126,38 +233,28 @@ export function ProfileEditor({
                     value={typeof v === 'string' ? v : ''}
                     onChange={(value) => setFields({ ...fields, [def.key]: value })}
                   />
+                ) : def.type === 'number' ? (
+                  <DraftNumber managed className={inputCls} nullable value={typeof v === 'number' ? v : null}
+                    onCommit={(value) => setFields({ ...fields, [def.key]: value })} />
                 ) : (
-                  <input
-                    className={inputCls}
-                    type={def.type === 'number' ? 'number' : 'text'}
-                    step="any"
-                    value={typeof v === 'number' || typeof v === 'string' ? v : ''}
-                    onChange={(e) =>
-                      setFields({
-                        ...fields,
-                        [def.key]: def.type === 'number' ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value,
-                      })
-                    }
-                  />
+                  <input className={inputCls} value={typeof v === 'string' ? v : ''}
+                    onChange={(e) => setFields({ ...fields, [def.key]: e.target.value })} />
                 )}
-                {refs.filter((r) => r.reason).map((r, i) => (
-                  <p key={i} className="text-xs text-fg-muted">
-                    {isStale(r) ? '⚠ 값을 바꿨습니다. 아래 문헌 근거는 저장 시 제거됩니다 · ' : ''}채택 사유: {r.reason}
-                  </p>
-                ))}
-              </label>
+                </label>
+                {!!refs.length && (
+                  <button type="button" className="justify-self-start text-xs text-accent underline"
+                    aria-label={`${def.label} 출처 근거 보기`} onClick={() => setEvidence({ title: def.label, field: def.key })}>
+                    출처 근거 {refs.length}개
+                  </button>
+                )}
+                {refs.some(isStale) && <p className="text-xs text-warning">값을 바꾸면 기존 문헌 근거가 저장할 때 제거됩니다.</p>}
+              </div>
             );
           })}
           <label className="grid gap-1 text-sm">
             배지 교체 경고 주기 (일)
-            <input
-              type="number"
-              min="1"
-              max="30"
-              className={inputCls}
-              value={fields.medium_change_days ?? ''}
-              onChange={(e) => setFields({ ...fields, medium_change_days: e.target.value === '' ? null : Number(e.target.value) })}
-            />
+            <DraftNumber managed className={inputCls} min={1} max={30} integer nullable value={fields.medium_change_days ?? null}
+              onCommit={(value) => setFields({ ...fields, medium_change_days: value })} />
           </label>
         </div>
         <div className="rounded-lg bg-sunken p-3 text-sm">완전 배지: {completeMediumText(fields) || '미정'}</div>
@@ -181,20 +278,44 @@ export function ProfileEditor({
           </div>
         </details>
         <ExecutionPlanEditor value={executionPlan} onChange={setExecutionPlan} />
-        <div className="flex flex-wrap gap-2">
-          <button className={primaryBtnCls} disabled={busy} onClick={() => save()}>
-            저장
-          </button>
-          <button className={btnCls} disabled={busy || !selected || selected.isActive} onClick={() => action('activate')}>
+        </fieldset>
+        <div role="group" aria-label="조건 세트 작업" className="flex flex-wrap gap-2">
+          <button className={btnCls} disabled={busy || !stored || stored.isActive} onClick={() => guard(() => void action('activate'))}>
             활성화
           </button>
-          <button className={btnCls} disabled={busy || !selected} onClick={() => save(true)}>
+          <button className={btnCls} disabled={busy || !baseline} onClick={() => void save(true)}>
             복제해서 새 세트
           </button>
-          <button className={dangerBtnCls} disabled={busy || !selected || selected.isActive} onClick={() => action('delete')}>
+          <button className={dangerBtnCls} disabled={busy || !stored || stored.isActive}
+            onClick={() => { setError(''); setConfirm('delete'); }}>
             삭제
           </button>
         </div>
+        {confirm === 'restore' && (
+          <Dialog title="저장된 내용 복원" onClose={() => setConfirm(null)} footer={(close) => <>
+            <button className={btnCls} onClick={close}>취소</button>
+            <button className={primaryBtnCls} onClick={() => { load(stored ?? selected); setConfirm(null); }}>복원</button>
+          </>}>
+            <p className="text-sm">저장하지 않은 변경사항을 버리고 마지막으로 저장된 내용을 불러옵니다.</p>
+          </Dialog>
+        )}
+        {confirm === 'delete' && (
+          <Dialog title="배양 조건 삭제" onClose={() => setConfirm(null)} dismissible={!busy} footer={(close) => <>
+            <button className={btnCls} disabled={busy} onClick={close}>취소</button>
+            <button className={solidDangerBtnCls} disabled={busy} onClick={() => void action('delete')}>{busy ? '삭제 중…' : '조건 세트 삭제'}</button>
+          </>}>
+            <p className="text-sm">‘{baseline?.name}’ 조건 세트를 삭제합니다. {dirty && '저장하지 않은 변경사항도 사라집니다. '}삭제한 조건은 복원할 수 없습니다.</p>
+            {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
+          </Dialog>
+        )}
+        {evidence && (
+          <Dialog title={`${evidence.title} · 출처 근거`} onClose={() => setEvidence(undefined)}
+            footer={(close) => <button className={btnCls} onClick={close}>닫기</button>}>
+            {sourceRefs.filter((ref) => ref.field === evidence.field).map((ref, i) => (
+              <SourceRefDetails key={i} sourceRef={ref} expanded={i === 0} />
+            ))}
+          </Dialog>
+        )}
       </div>
     </div>
   );

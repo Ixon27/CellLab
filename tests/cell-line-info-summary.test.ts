@@ -3,14 +3,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { CellLineDto } from '../src/shared/cell-line';
-import { emptyLine } from '../src/web/cells/CellLineInfoForm';
+import { cellLinePayload, createCellLineDraft } from '../src/web/cells/cell-line-draft';
 import { CellLineInfoSummary } from '../src/web/cells/CellLineInfoSummary';
 
 function readout(fields: Partial<CellLineDto>) {
   const line: CellLineDto = {
-    ...emptyLine,
+    ...cellLinePayload(createCellLineDraft({ name: '세포주 A' }))!,
     id: 'line',
-    name: '세포주 A',
     sopProtocolId: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',

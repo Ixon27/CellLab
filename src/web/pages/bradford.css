@@ -91,11 +91,26 @@
 }
 
 .bf-plate {
-  display: grid;
-  grid-template-columns: 18px repeat(12, minmax(46px, 1fr));
-  gap: 3px;
   min-width: 620px;
   user-select: none;
+}
+.bf-plate-row {
+  display: grid;
+  grid-template-columns: 18px repeat(12, minmax(0, 1fr));
+  gap: 3px;
+}
+.bf-plate-row + .bf-plate-row {
+  margin-top: 3px;
+}
+.bf-plate-row:first-child {
+  min-height: 16px;
+}
+.bf-plate-cell {
+  min-width: 0;
+}
+.bf-plate-cell > small {
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 .bf-plate-axis {
   display: grid;
@@ -111,6 +126,7 @@
   justify-content: center;
   min-width: 0;
   height: 40px;
+  width: 100%;
   border-radius: 7px;
   background: var(--well-fill);
   box-shadow: inset 0 0 0 1px var(--well-edge, var(--pr-line));
@@ -125,6 +141,10 @@
   box-shadow:
     inset 0 0 0 1.5px var(--well-edge),
     0 0 0 2px color-mix(in srgb, var(--well-edge) 28%, transparent);
+}
+.bf-well:focus-visible {
+  outline: 2px solid var(--pr-focus);
+  outline-offset: -2px;
 }
 .bf-well[data-excluded] {
   opacity: 0.45;
@@ -164,11 +184,9 @@
   font-variant-numeric: tabular-nums;
   color: var(--pr-fg);
   outline: none;
-  appearance: textfield;
 }
-.bf-well-input::-webkit-inner-spin-button,
-.bf-well-input::-webkit-outer-spin-button {
-  appearance: none;
+.bf-well-input[aria-invalid='true'] {
+  border-color: var(--pr-danger);
 }
 .bf-well-input:focus {
   border-color: color-mix(in srgb, var(--pr-accent) 62%, transparent);
@@ -223,6 +241,35 @@
   font-size: 13.5px;
   font-weight: 600;
 }
+.bf-identity-table {
+  min-width: 740px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.bf-identity-table tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 156px;
+  min-width: 156px;
+  max-width: 184px;
+  padding-left: 10px;
+  border-right: 1px solid var(--pr-line-strong);
+  background: var(--pr-reading);
+}
+.bf-identity-table tbody th {
+  color: var(--pr-fg);
+  font-size: inherit;
+  white-space: normal;
+  border-bottom-color: var(--pr-line);
+}
+.bf-identity-table tbody tr:last-child th {
+  border-bottom: 0;
+}
+.bf-transfer-status {
+  min-width: 175px;
+}
+
 /* Ties a sample row to its wells on the plate and its marker on the curve. */
 .bf-dot {
   flex: none;

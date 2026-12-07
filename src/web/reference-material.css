@@ -9,6 +9,7 @@
 :root {
   --pr-canvas: transparent;
   --pr-surface: #fff9;
+  --pr-reading: #fcfdff;
   --pr-raised: #ffffffe6;
   --pr-sunken: #1016260d;
   --pr-sidebar: #f0f4fb57;
@@ -37,6 +38,7 @@
 :root[data-theme='dark'] {
   --pr-canvas: transparent;
   --pr-surface: #ffffff0d;
+  --pr-reading: #1e212a;
   --pr-raised: #22232ce8;
   --pr-sunken: #ffffff0a;
   --pr-sidebar: #08090d57;
@@ -119,7 +121,7 @@ html[data-desktop='darwin'] .ghost-titlebar-side {
   padding-left: 84px;
 }
 .workbench-panel {
-  background: #ffffffa8;
+  background: var(--pr-reading);
   box-shadow:
     var(--pr-shadow-card),
     inset 1px 1px 0 #ffffffe6;
@@ -127,7 +129,6 @@ html[data-desktop='darwin'] .ghost-titlebar-side {
   border-radius: 12px;
 }
 :root[data-theme='dark'] .workbench-panel {
-  background: #ffffff0b;
   box-shadow: var(--pr-shadow-card);
 }
 /* Keep underlying row text and action buttons out of the model list. */
@@ -140,21 +141,28 @@ html[data-desktop='darwin'] .ghost-titlebar-side {
   backdrop-filter: blur(26px) saturate(190%);
   box-shadow: var(--pr-shadow-pop);
 }
-@media (prefers-reduced-transparency: reduce) {
-  .ghost-shell {
-    background: rgb(var(--glass-tint));
-    backdrop-filter: none;
-  }
-  .pr-dialog,
-  .pr-pop {
-    background: var(--pr-raised);
-    backdrop-filter: none;
-  }
-}
 :root[data-theme='dark'] .ghost-shell {
   background: radial-gradient(90% 60% at 0 0, #ffffff0f, #0000 60%), rgba(var(--glass-tint), var(--glass-alpha));
   backdrop-filter: blur(34px) saturate(170%);
 }
 :root .pr-dialog, :root .pr-pop {background:#ffffff94;}
 :root[data-theme='dark'] .pr-dialog, :root[data-theme='dark'] .pr-pop {background:#22232ca3;}
-@media(prefers-reduced-transparency:reduce){:root .ghost-shell,:root .pr-dialog,:root .pr-pop {background:var(--pr-raised);backdrop-filter:none;}}
+@media (prefers-reduced-transparency: reduce) {
+  :root .ghost-shell, :root[data-theme='dark'] .ghost-shell,
+  :root .pr-dialog, :root[data-theme='dark'] .pr-dialog,
+  :root .pr-pop, :root[data-theme='dark'] .pr-pop {
+    background: var(--pr-reading);
+    backdrop-filter: none;
+  }
+}
+.cell-titlebar-tools .cell-library-search:has(span) {
+  width: auto;
+  gap: 5px;
+  padding-inline: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.cell-project-row .workbench-nav:focus-visible .truncate, .workbench-nav[title]:focus-visible .truncate {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

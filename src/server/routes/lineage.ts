@@ -173,7 +173,11 @@ lineage.get('/dashboard', (c) => {
         `SELECT * FROM culture_logs WHERE culture_id IN (${cultures.map(() => '?').join(',')}) ORDER BY at DESC,created_at DESC,id DESC`,
       )
       .all(...cultures.map((culture) => culture.id)) as unknown as LogRow[];
-    for (const row of rows) logsByCulture.set(row.culture_id, [...(logsByCulture.get(row.culture_id) ?? []), row]);
+    for (const row of rows) {
+      const group = logsByCulture.get(row.culture_id);
+      if (group) group.push(row);
+      else logsByCulture.set(row.culture_id, [row]);
+    }
   }
   const activeCultures = cultures.map((culture) => {
     const line = getLineRow(culture.cell_line_id);

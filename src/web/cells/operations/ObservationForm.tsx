@@ -1,20 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { CellLineDto, CultureDto, LogDto, ProfileDto } from '../../../shared/cell-line';
 import { PHOTO_MAX_BYTES, PHOTO_MAX_PER_LOG, RESERVED_EXTRA_KEYS } from '../../../shared/culture-operations';
 import type { PhotoDto } from '../../../shared/culture-operations';
 import { api } from '../../api';
 import { Field, inputCls, primaryBtnCls } from '../../components/Dialog';
 import { useToast } from '../../components/Toast';
-import { composeOperationNote, FieldRow, FormError, isoFromInput, localInput, PlanRecordSection } from './common';
+import { composeOperationNote, FieldRow, FormError, isoFromInput, localInput, PlanRecordSection, RecordFooter, RecordTarget, useRecordDraft, useRecordError } from './common';
 import { executionProfile } from '../culture-plan-state';
+import { failedObservationPhotos, rememberObservationPhotos, submitObservation, subscribeObservationPhotos, type ObservationPhotoDraft } from './record-drafts';
 
 const ACCEPT = 'image/png,image/jpeg';
 const MB = 1024 * 1024;
 
-interface Pending {
-  key: string;
-  file: File;
-  preview: string;
+function DraftThumbnail({ file }: { file: File }) {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return <img src={src || undefined} alt={file.name} className="h-20 w-20 rounded-md border border-dashed border-line-strong object-cover" />;
 }
 
 /** Client-side pre-check; the server re-validates size, declared type and file signature. */
@@ -64,6 +69,8 @@ export function ObservationForm({
   initialLog,
   onSaved,
   onComplete,
+  onCancel,
+  onDiscard,
 }: {
   line: CellLineDto;
   culture: CultureDto;
@@ -72,6 +79,8 @@ export function ObservationForm({
   initialLog?: LogDto;
   onSaved(): void;
   onComplete?(): void;
+  onCancel?(): void;
+  onDiscard?(): void;
 }) {
   const toast = useToast();
   const [at, setAt] = useState(() => localInput(initialLog?.at ?? initialAt ?? Date.now()));
@@ -81,29 +90,22 @@ export function ObservationForm({
   const [note, setNote] = useState(initialLog?.note ?? '');
   const [records, setRecords] = useState<Record<string, string>>({});
   const [stored, setStored] = useState<PhotoDto[]>(initialLog?.photos ?? []);
-  const [pending, setPending] = useState<Pending[]>([]);
+  const [added, setAdded] = useState<ObservationPhotoDraft[]>([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // After the log exists, a failed photo upload is retried against it instead of creating a second record.
-  const savedLogId = useRef<string | null>(null);
-  const previews = useRef<string[]>([]);
-  useEffect(
-    () => () => {
-      for (const url of previews.current) URL.revokeObjectURL(url);
-    },
-    [],
-  );
-  const profile = executionProfile(profiles, culture).profile;
+  const [savedLogId, setSavedLogId] = useState(initialLog?.id ?? null);
+  const [savedProfile, setSavedProfile] = useState<ProfileDto | null>(null);
+  const failed = useSyncExternalStore(subscribeObservationPhotos, () => failedObservationPhotos(savedLogId ?? ''));
+  const pending = failed.length ? [...failed, ...added] : added;
+  const { root, error, clearError, showError, focusError, validate } = useRecordError();
+  const fields = { at, confluency, morphology, performer, note, records };
+  const draft = useRecordDraft(fields, save, `${culture.label} · 관찰`, onDiscard, added.length > 0);
+  const profile = savedLogId && !initialLog ? savedProfile : executionProfile(profiles, culture).profile;
   const totalPhotos = stored.length + pending.length;
-  const confluencyError = useMemo(() => {
-    if (!confluency.trim()) return null;
-    const n = Number(confluency);
-    return Number.isFinite(n) && n >= 0 && n <= 100 ? null : '덮임률은 0–100% 범위입니다';
-  }, [confluency]);
+  const failedCount = failed.length;
 
   function addFiles(files: FileList | null) {
     if (!files) return;
-    const next: Pending[] = [];
+    const next: ObservationPhotoDraft[] = [];
     const problems: string[] = [];
     for (const file of Array.from(files)) {
       const problem = photoProblem(file, totalPhotos + next.length);
@@ -111,12 +113,19 @@ export function ObservationForm({
         problems.push(problem);
         continue;
       }
-      const preview = URL.createObjectURL(file);
-      previews.current.push(preview);
-      next.push({ key: `${file.name}:${file.size}:${file.lastModified}:${preview}`, file, preview });
+      next.push({ key: crypto.randomUUID(), file });
     }
-    setError(problems.length ? problems.join('\n') : null);
-    setPending((list) => [...list, ...next]);
+    if (problems.length) showError(new Error(problems.join('\n')));
+    else clearError();
+    if (next.length) setAdded((list) => [...list, ...next]);
+  }
+  function removePending(key: string) {
+    clearError();
+    if (savedLogId && failed.some((photo) => photo.key === key)) {
+      rememberObservationPhotos(savedLogId, failed.filter((photo) => photo.key !== key));
+    } else {
+      setAdded((list) => list.filter((photo) => photo.key !== key));
+    }
   }
   async function removeStored(photo: PhotoDto) {
     if (!confirm('이 사진을 삭제할까요? 원본 파일도 앱 저장소에서 삭제됩니다.')) return;
@@ -128,87 +137,98 @@ export function ObservationForm({
       toast((e as Error).message, { tone: 'error' });
     }
   }
-  async function upload(logId: string): Promise<string[]> {
-    const failed: string[] = [];
-    const remaining: Pending[] = [];
-    for (const item of pending) {
-      const body = new FormData();
-      body.set('file', item.file);
-      try {
-        const photo = await api<PhotoDto>(`/api/logs/${logId}/photos`, { method: 'POST', body });
-        setStored((list) => [...list, photo]);
-      } catch (e) {
-        failed.push(`${item.file.name}: ${(e as Error).message}`);
-        remaining.push(item);
-      }
-    }
-    setPending(remaining);
-    return failed;
-  }
   async function save() {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
+    if (busy) return false;
+    clearError();
     try {
-      if (confluencyError) throw new Error(confluencyError);
-      let logId = savedLogId.current ?? initialLog?.id ?? null;
-      if (!savedLogId.current) {
-        const extra = Object.fromEntries(Object.entries(initialLog?.extra ?? {}).filter(([k]) => !RESERVED_EXTRA_KEYS.includes(k) && k !== '수행자'));
-        if (performer.trim()) extra['수행자'] = performer.trim();
-        const body = {
-          type: 'observation',
-          at: isoFromInput(at),
-          confluencyPct: confluency.trim() ? Number(confluency) : null,
-          morphology: morphology.trim(),
-          extra,
-          note: initialLog ? note : composeOperationNote(note, profile, 'feed', records),
-        };
-        const log = await api<LogDto>(initialLog ? `/api/logs/${initialLog.id}` : `/api/cultures/${culture.id}/logs`, {
-          method: initialLog ? 'PUT' : 'POST',
-          json: body,
-        });
-        logId = log.id;
-        savedLogId.current = log.id;
-      }
-      const failed = pending.length ? await upload(logId!) : [];
-      onSaved();
-      if (failed.length) {
-        setError(`기록은 저장했지만 사진을 올리지 못했습니다. 다시 저장하면 사진만 다시 시도합니다.\n${failed.join('\n')}`);
-        return;
+      validate();
+      setBusy(true);
+      const result = await submitObservation({
+        logId: savedLogId,
+        bodyChanged: draft.changed,
+        photos: pending,
+        writeBody: async (id) => {
+          const extra = Object.fromEntries(Object.entries(initialLog?.extra ?? {}).filter(([key]) => !RESERVED_EXTRA_KEYS.includes(key) && key !== '수행자'));
+          if (performer.trim()) extra['수행자'] = performer.trim();
+          const log = await api<LogDto>(id ? `/api/logs/${id}` : `/api/cultures/${culture.id}/logs`, {
+            method: id ? 'PUT' : 'POST',
+            json: {
+              type: 'observation',
+              at: isoFromInput(at),
+              confluencyPct: confluency.trim() ? Number(confluency) : null,
+              morphology: morphology.trim(),
+              extra,
+              note: initialLog ? note : composeOperationNote(note, profile, 'feed', records),
+            },
+          });
+          return log.id;
+        },
+        bodySaved: (id) => {
+          if (!savedLogId) setSavedProfile(profile);
+          setSavedLogId(id);
+          draft.markSaved();
+        },
+        upload: (id, file) => {
+          const body = new FormData();
+          body.set('file', file);
+          return api<PhotoDto>(`/api/logs/${id}/photos`, { method: 'POST', body });
+        },
+      });
+      rememberObservationPhotos(result.logId, result.failed);
+      setAdded([]);
+      if (result.uploaded.length) setStored((list) => [...list, ...result.uploaded]);
+      if (!savedLogId || draft.changed || result.uploaded.length) onSaved();
+      if (result.failed.length) {
+        focusError();
+        return false;
       }
       if (!initialLog) {
-        setConfluency('');
-        setMorphology('');
-        setPerformer('');
-        setNote('');
-        setRecords({});
+        const next = { at: localInput(), confluency: '', morphology: '', performer: '', note: '', records: {} };
+        setConfluency(next.confluency);
+        setMorphology(next.morphology);
+        setPerformer(next.performer);
+        setNote(next.note);
+        setRecords(next.records);
         setStored([]);
-        setAt(localInput());
-        savedLogId.current = null;
+        setAt(next.at);
+        setSavedLogId(null);
+        setSavedProfile(null);
+        draft.markSaved(next);
         toast('관찰을 기록했습니다');
       }
-      onComplete?.();
+      return true;
     } catch (e) {
-      setError((e as Error).message);
+      showError(e);
+      return false;
     } finally {
       setBusy(false);
     }
   }
+  const saveLabel = failedCount
+    ? (draft.changed ? '본문 변경 저장 · 사진 다시 올리기' : '사진 다시 올리기')
+    : initialLog || draft.changed && savedLogId ? '수정 저장' : savedLogId && !added.length ? '완료' : '관찰 저장';
   return (
     <form
+      ref={root}
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        void save();
+        void save().then((saved) => { if (saved) onComplete?.(); });
       }}
     >
-      {!initialLog && (
-        <PlanRecordSection profiles={profiles} culture={culture} stage="feed" lineId={line.id} records={records} onRecords={setRecords} />
+      <RecordTarget name={`${culture.label}${savedLogId ? ` · ${(initialLog ? localInput(initialLog.at) : at).replace('T', ' ')}` : ''}`} />
+      {(failedCount > 0 || savedLogId && !initialLog) && (
+        <div data-observation-partial={failedCount || undefined} role="status" className={`mb-3 rounded-lg p-3 text-sm ${failedCount ? 'bg-warning-soft text-warning' : 'bg-sunken text-fg-muted'}`}>
+          <strong>본문 저장됨{failedCount > 0 && ` · 사진 ${failedCount}장 실패`}</strong>
+          {failedCount > 0 && <p className="mt-1 text-xs">실패한 사진만 다시 올립니다. 앱을 사용하는 동안 이 창을 닫아도 같은 기록에서 계속할 수 있습니다.</p>}
+        </div>
       )}
+      <fieldset disabled={busy} className="contents">
       <Field label="관찰 일시">
         <input required type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} />
       </Field>
       <FieldRow>
-        <Field label="덮임률 (%)" hint={confluencyError ?? undefined}>
+        <Field label="덮임률 (%)">
           <input
             className={inputCls}
             type="number"
@@ -216,7 +236,6 @@ export function ObservationForm({
             max="100"
             step="any"
             value={confluency}
-            aria-invalid={!!confluencyError}
             onChange={(e) => setConfluency(e.target.value)}
           />
         </Field>
@@ -245,12 +264,12 @@ export function ObservationForm({
         <ul className="mb-3 flex flex-wrap gap-2" aria-label="업로드 대기 사진">
           {pending.map((item) => (
             <li key={item.key} className="relative">
-              <img src={item.preview} alt={item.file.name} className="h-20 w-20 rounded-md border border-dashed border-line-strong object-cover" />
+              <DraftThumbnail file={item.file} />
               <button
                 type="button"
                 className="absolute -right-1.5 -top-1.5 h-5 w-5 rounded-full border border-line-strong bg-surface text-[11px] leading-none hover:bg-hover"
                 aria-label={`${item.file.name} 제외`}
-                onClick={() => setPending((list) => list.filter((p) => p.key !== item.key))}
+                onClick={() => removePending(item.key)}
               >
                 ✕
               </button>
@@ -259,13 +278,19 @@ export function ObservationForm({
         </ul>
       )}
       <Field label="메모">
-        <textarea className={inputCls} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+        <textarea name="observation-note" className={inputCls} rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
       <p className="mb-3 text-xs text-fg-muted">관찰 기록은 passage 번호와 배지 교체일을 바꾸지 않습니다.</p>
-      <FormError>{error && <span className="whitespace-pre-line">{error}</span>}</FormError>
-      <button className={primaryBtnCls} disabled={busy || !!confluencyError}>
-        {busy ? '저장 중…' : initialLog ? '수정 저장' : '관찰 저장'}
-      </button>
+      {!initialLog && (
+        <PlanRecordSection profiles={profiles} culture={culture} profile={profile} stage="feed" lineId={line.id} records={records} onRecords={setRecords} />
+      )}
+      </fieldset>
+      <FormError>{error ?? (failedCount ? failed.map((photo) => `${photo.file.name}: ${photo.error}`).join('\n') : null)}</FormError>
+      <div className="record-form-actions">
+        <RecordFooter busy={busy} onCancel={onCancel}>
+          <button className={primaryBtnCls} disabled={busy}>{busy ? '저장 중…' : saveLabel}</button>
+        </RecordFooter>
+      </div>
     </form>
   );
 }

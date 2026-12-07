@@ -35,8 +35,7 @@ export function invalidateLabProducts(): void {
 }
 
 function useProducts<T>(load: () => Promise<T[]>): { items: T[] | null; error: string | null; reload(): void } {
-  const [items, setItems] = useState<T[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<{ tick: number; items: T[] | null; error: string | null } | null>(null);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const bump = () => setTick((n) => n + 1);
@@ -47,20 +46,18 @@ function useProducts<T>(load: () => Promise<T[]>): { items: T[] | null; error: s
     let live = true;
     load().then(
       (list) => {
-        if (live) {
-          setItems(list);
-          setError(null);
-        }
+        if (live) setResult({ tick, items: list, error: null });
       },
       (e: Error) => {
-        if (live) setError(e.message);
+        if (live) setResult({ tick, items: null, error: e.message });
       },
     );
     return () => {
       live = false;
     };
   }, [load, tick]);
-  return { items, error, reload: useCallback(() => setTick((n) => n + 1), []) };
+  const current = result?.tick === tick ? result : null;
+  return { items: current?.items ?? null, error: current?.error ?? null, reload: useCallback(() => setTick((n) => n + 1), []) };
 }
 export const useVesselProducts = () => useProducts(loadVesselProducts);
 export const useMediumProducts = () => useProducts(loadMediumProducts);

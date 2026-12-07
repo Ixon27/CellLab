@@ -138,7 +138,7 @@
 .workbench-step[data-state='current'] .workbench-step-n {
   background: var(--pr-accent);
   box-shadow: none;
-  color: #fff;
+  color: var(--pr-accent-fg);
 }
 .workbench-step-text {
   min-width: 0;

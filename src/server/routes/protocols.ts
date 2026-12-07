@@ -116,14 +116,26 @@ function insertProtocol(input: {
 protocols.get('/protocols', (c) => {
   const filter = c.req.query('category');
   const includeCell = c.req.query('includeCell') === '1';
-  const where = [filter === undefined ? '' : 'p.category=?', includeCell ? '' : 'cp.protocol_id IS NULL'].filter(Boolean);
+  const query = c.req.query('q')?.trim();
+  const where: string[] = [];
+  const bindings: string[] = [];
+  if (filter !== undefined) {
+    where.push('p.category=?');
+    bindings.push(category(filter));
+  }
+  if (!includeCell) where.push('cp.protocol_id IS NULL');
+  if (query) {
+    const literal = `%${query.replace(/[!%_]/g, '!$&')}%`;
+    where.push("(p.title LIKE ? ESCAPE '!' OR p.body_md LIKE ? ESCAPE '!')");
+    bindings.push(literal, literal);
+  }
   const rows = db
     .prepare(
       `SELECT p.id,p.title,p.category,p.version,p.status,p.builtin,p.source_file,p.updated_at,cl.name AS cell_line_name
        FROM protocols p LEFT JOIN cell_protocols cp ON cp.protocol_id=p.id LEFT JOIN cell_lines cl ON cl.id=cp.cell_line_id
        ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY p.updated_at DESC, p.title`,
     )
-    .all(...(filter === undefined ? [] : [category(filter)])) as unknown as (Omit<ProtocolRow, 'body_md' | 'created_at'> & {
+    .all(...bindings) as unknown as (Omit<ProtocolRow, 'body_md' | 'created_at'> & {
     cell_line_name: string | null;
   })[];
   return c.json(rows.map((row) => ({ ...row, provenance: provenance(row) })));

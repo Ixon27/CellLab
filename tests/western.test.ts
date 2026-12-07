@@ -15,6 +15,8 @@ import {
   eclMix,
   gelRecipe,
   loadingPlan,
+  renameWesternSample,
+  setDefaultWesternLanes,
   validateWesternData,
   validateWesternLoading,
   westernAutoRecord,
@@ -98,6 +100,31 @@ describe('Western 계산', () => {
       }),
     ).toThrow();
   });
+  it('기존 레인 레이블은 유지하고 모호하지 않은 시료만 이름 변경과 연결한다', () => {
+    const { laneSampleIds: _absent, ...legacy } = createWesternData();
+    legacy.samples = [
+      { id: 'a', name: '고유', concUgPerUl: null, source: null },
+      { id: 'b', name: '중복', concUgPerUl: null, source: null },
+      { id: 'c', name: '중복', concUgPerUl: null, source: null },
+      { id: 'd', name: 'Ladder', concUgPerUl: null, source: null },
+    ];
+    legacy.lanes = ['사용자 메모', '중복', '고유', 'Ladder', '고유'];
+    const data = validateWesternData(legacy);
+    renameWesternSample(data, 0, '기록 수정');
+    renameWesternSample(data, 1, '다른 시료');
+    renameWesternSample(data, 3, '(빈 칸)');
+    expect(data.lanes).toEqual(['사용자 메모', '중복', '기록 수정', 'Ladder', '기록 수정']);
+  });
+  it('배치한 동명이인 시료와 같은 문구의 자유 레이블을 구분한다', () => {
+    const data = createWesternData();
+    data.samples = ['a', 'b'].map((id) => ({ id, name: '같은 이름', concUgPerUl: null, source: null }));
+    setDefaultWesternLanes(data);
+    data.lanes[8] = '같은 이름';
+    const restored = validateWesternData(data);
+    renameWesternSample(restored, 1, '두 번째');
+    expect(restored.lanes.slice(2, 4)).toEqual(['같은 이름', '두 번째']);
+    expect(restored.lanes[8]).toBe('같은 이름');
+  });
 });
 describe('Western API', () => {
   it('POST에서 선택한 제목과 실험일을 저장한다', async () => {
@@ -152,6 +179,8 @@ describe('Western API', () => {
             { abs: 0.55, excluded: false },
           ],
         },
+        { name: '측정되지 않은 시료', dilution: 1, cultureId: null, reps: [{ abs: null, excluded: false }] },
+        { name: '기록 범위 밖 시료', dilution: 1, cultureId: null, reps: [{ abs: 0.01, excluded: false }] },
       ],
       notes: '',
     };
@@ -172,7 +201,10 @@ describe('Western API', () => {
     const v = (await res.json()) as WesternRunView;
     expect(v.run.id).toHaveLength(12);
     expect(v.data.samples[0].concUgPerUl).toBeCloseTo(2.5);
-    expect(v.data.samples[0].source).toEqual({ bradfordId: 'western-assay', sampleIndex: 0 });
+    expect(v.data.samples[0].source).toMatchObject({
+      bradfordId: 'western-assay', sampleIndex: 0, assayTitle: '정량 실험', sampleName: 'HeLa',
+    });
+    expect(v.data.samples[0].source?.importedConcUgPerUl).toBeCloseTo(2.5);
     expect(v.data.record.r07).toContain('희석배수 5');
     const md = westernMarkdown(v);
     expect(md).toContain('## 로딩표');
@@ -198,18 +230,31 @@ describe('Western API', () => {
     expect(custom.data.record.r09).toContain('30 µg / 20 µL / 4X');
     const persisted = await app.request(`/api/western/${custom.run.id}`);
     expect(((await persisted.json()) as WesternRunView).data.loading).toEqual(override);
+    v.data.lanes[0] = '보존할 수동 레이블';
     const put = await app.request(`/api/western/${v.run.id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: '수정한 실험', status: 'in_progress' }),
+      body: JSON.stringify({ title: '수정한 실험', status: 'in_progress', data: v.data }),
     });
     expect(((await put.json()) as WesternRunView).run.title).toBe('수정한 실험');
     const append = await app.request(`/api/western/${v.run.id}/import-bradford`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: 'western-assay', sampleIndexes: [0] }),
+      body: JSON.stringify({ id: 'western-assay', sampleIndexes: [1, 2] }),
     });
-    expect(((await append.json()) as WesternRunView).data.samples).toHaveLength(2);
+    expect(append.status).toBe(200);
+    const imported = (await append.json()) as WesternRunView;
+    expect(imported.data.lanes).toEqual(v.data.lanes);
+    expect(imported.data.samples[1]).toMatchObject({
+      name: '측정되지 않은 시료',
+      concUgPerUl: null,
+      source: { sampleIndex: 1, importedConcUgPerUl: null, flags: ['no_data'] },
+    });
+    expect(imported.data.samples[2]).toMatchObject({
+      concUgPerUl: null,
+      source: { importedConcUgPerUl: null, flags: ['below_range'], warnings: [expect.stringContaining('농도 미정')] },
+    });
+    expect(imported.data.record.r07).toContain('농도 미정');
     expect((await app.request(`/api/western/${v.run.id}`, { method: 'DELETE' })).status).toBe(200);
     expect((await app.request(`/api/western/${v.run.id}`)).status).toBe(404);
   });

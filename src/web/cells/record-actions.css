@@ -8,3 +8,51 @@
   position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   position-visibility: anchors-visible;
 }
+
+.record-guide {
+  margin-bottom: .75rem;
+  border: 1px solid var(--color-line);
+  border-radius: .65rem;
+  padding: .6rem .75rem;
+}
+
+.record-guide > summary {
+  color: var(--color-fg);
+  cursor: pointer;
+  font-size: .8125rem;
+  font-weight: 600;
+}
+
+.record-form-actions {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .5rem;
+  padding: .65rem 0;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-raised);
+}
+
+.pr-dialog .record-form-actions {
+  bottom: -1.25rem;
+}
+
+.record-error {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  padding: .5rem .65rem;
+  border-radius: .5rem;
+  background: var(--color-danger-soft);
+}
+
+form:has(> .record-form-actions) > .record-error {
+  bottom: 3rem;
+}
+
+form:has(> .record-form-actions, > .record-error) :is(input, select, textarea) {
+  scroll-margin-block-end: 4rem;
+}

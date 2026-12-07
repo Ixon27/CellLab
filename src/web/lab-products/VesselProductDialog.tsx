@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { VESSEL_AREA_CM2 } from '../../shared/catalog';
 import { SPEC_STATUS_LABELS, SURFACE_LABELS, type SurfaceTreatment, type VesselProduct, type VesselProductInput, type VesselSpecStatus } from '../../shared/lab-products';
 import { api } from '../api';
 import { Dialog, Field, inputCls, primaryBtnCls, btnCls } from '../components/Dialog';
+import { usePendingEdit } from '../state/edit-transition';
 import { invalidateLabProducts } from '../state/lab-products';
 
 const numText = (n: number | null) => (n === null ? '' : String(n));
@@ -32,9 +33,11 @@ export function VesselProductDialog({
   const [url, setUrl] = useState(initial?.url ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pending = useRef<Promise<boolean> | null>(null);
   const editing = Boolean(initial?.id);
 
-  const save = async () => {
+  const save = () => {
+    if (pending.current) return pending.current;
     const body: VesselProductInput = {
       label,
       format,
@@ -51,25 +54,40 @@ export function VesselProductDialog({
     };
     setBusy(true);
     setError(null);
-    try {
-      const saved = await api<VesselProduct>(editing ? `/api/lab-products/vessels/${initial!.id}` : '/api/lab-products/vessels', {
-        method: editing ? 'PUT' : 'POST',
-        json: body,
-      });
+    const request = api<VesselProduct>(editing ? `/api/lab-products/vessels/${initial!.id}` : '/api/lab-products/vessels', {
+      method: editing ? 'PUT' : 'POST',
+      json: body,
+    }).then((saved) => {
       invalidateLabProducts();
       onSaved(saved);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
+      return true;
+    }, (e: Error) => {
+      setError(e.message);
+      return false;
+    }).finally(() => {
+      pending.current = null;
       setBusy(false);
-    }
+    });
+    pending.current = request;
+    return request;
   };
+
+  const dirty =
+    label !== (initial?.label ?? '') || format !== (initial?.format ?? '') ||
+    manufacturer !== (initial?.manufacturer ?? '') || catalogNo !== (initial?.catalogNo ?? '') ||
+    surface !== (initial?.surfaceTreatment ?? 'unknown') || wells !== String(initial?.wellsPerUnit ?? 1) ||
+    area !== numText(initial?.areaCm2PerWell ?? null) || mediumMin !== numText(initial?.mediumMinMlPerWell ?? null) ||
+    mediumMax !== numText(initial?.mediumMaxMlPerWell ?? null) || specStatus !== (initial?.specStatus ?? 'reference') ||
+    sourceLabel !== (initial?.sourceLabel ?? '') || url !== (initial?.url ?? '');
+  const guard = usePendingEdit({ dirty, save, discard: onClose, label: '용기 제품' });
 
   return (
     <Dialog
       title={editing ? '용기 제품 수정' : '용기 제품 등록'}
       width={640}
       onClose={onClose}
+      onRequestClose={guard}
+      dismissible={!busy}
       footer={(close) => (
         <>
           <button className={btnCls} onClick={close}>
@@ -81,7 +99,7 @@ export function VesselProductDialog({
         </>
       )}
     >
-      <div className="grid gap-x-4 sm:grid-cols-2">
+      <fieldset disabled={busy} className="grid min-w-0 gap-x-4 sm:grid-cols-2">
         <Field label="이름">
           <input className={inputCls} aria-label="이름" maxLength={120} value={label} onChange={(e) => setLabel(e.target.value)} />
         </Field>
@@ -135,7 +153,7 @@ export function VesselProductDialog({
         <Field label="출처 URL">
           <input className={inputCls} aria-label="출처 URL" maxLength={2000} placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} />
         </Field>
-      </div>
+      </fieldset>
       {error && (
         <p className="text-[12.5px] text-danger" role="alert">
           {error}

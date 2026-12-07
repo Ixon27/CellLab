@@ -14,6 +14,7 @@ const TAB_STOPS = 'a[href], button, input, select, textarea, summary, [tabindex]
 export function Dialog({
   title,
   onClose,
+  onRequestClose,
   children,
   footer,
   width = 520,
@@ -21,6 +22,7 @@ export function Dialog({
 }: {
   title: string;
   onClose(): void;
+  onRequestClose?(close: () => void): void;
   children: ReactNode;
   footer?: ReactNode | ((close: () => void) => ReactNode);
   width?: number;
@@ -35,10 +37,12 @@ export function Dialog({
   dismissibleRef.current = dismissible;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const intercept = useRef(onRequestClose);
+  intercept.current = onRequestClose;
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const requestClose = useCallback(() => {
-    if (!dismissibleRef.current || closingRef.current || dialogStack.at(-1) !== panelRef.current) return;
+  const finishClose = useCallback(() => {
+    if (closingRef.current || dialogStack.at(-1) !== panelRef.current) return;
     closingRef.current = true;
     if (reducedMotion()) {
       onCloseRef.current();
@@ -47,6 +51,11 @@ export function Dialog({
     setClosing(true);
     timer.current = setTimeout(() => onCloseRef.current(), EXIT_MS);
   }, []);
+  const requestClose = useCallback(() => {
+    if (!dismissibleRef.current || closingRef.current || dialogStack.at(-1) !== panelRef.current) return;
+    if (intercept.current) intercept.current(finishClose);
+    else finishClose();
+  }, [finishClose]);
 
   useLayoutEffect(() => {
     const panel = panelRef.current!;
@@ -156,15 +165,15 @@ const BTN_CORE =
 const BTN_BASE = `${BTN_CORE} active:scale-[.97]`;
 
 export const btnCls = `${BTN_BASE} h-7 rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium text-fg shadow-[0_1px_2px_#1828600d] hover:bg-raised`;
-export const primaryBtnCls = `${BTN_BASE} h-7 rounded-lg border border-transparent bg-accent px-2.5 text-[13px] font-medium text-white shadow-[inset_0_1px_0_#ffffff40,0_4px_12px_-4px_#2862e099] hover:opacity-90`;
+export const primaryBtnCls = `${BTN_BASE} h-7 rounded-lg border border-transparent bg-accent px-2.5 text-[13px] font-medium text-accent-fg shadow-[inset_0_1px_0_#ffffff40,0_4px_12px_-4px_#2862e099] hover:opacity-90`;
 export const ghostBtnCls = `${BTN_BASE} h-7 rounded-lg px-2.5 text-[13px] text-fg-muted hover:bg-hover hover:text-fg`;
 /** Destructive action in context (row remove, page delete): danger text on a quiet button. */
 export const dangerBtnCls = `${BTN_BASE} h-7 rounded-lg border border-danger/25 bg-surface px-2.5 text-[13px] font-medium text-danger hover:bg-danger-soft`;
 /** Final step of a confirmed deletion. */
-export const solidDangerBtnCls = `${BTN_BASE} h-7 rounded-lg bg-danger px-3 text-[13px] font-medium text-white hover:opacity-90`;
+export const solidDangerBtnCls = `${BTN_BASE} h-7 rounded-lg bg-danger px-3 text-[13px] font-medium text-danger-fg hover:opacity-90`;
 export const smallDangerBtnCls = `${BTN_BASE} h-[26px] rounded-[7px] border border-danger/25 bg-surface px-2 text-[12px] font-medium text-danger hover:bg-danger-soft`;
 export const smallBtnCls = `${BTN_BASE} h-[26px] rounded-[7px] border border-line bg-surface px-2 text-[12px] text-fg hover:bg-raised`;
-export const smallPrimaryBtnCls = `${BTN_BASE} h-6 rounded-[7px] bg-accent px-2 text-[12px] font-medium text-white hover:opacity-90`;
+export const smallPrimaryBtnCls = `${BTN_BASE} h-6 rounded-[7px] bg-accent px-2 text-[12px] font-medium text-accent-fg hover:opacity-90`;
 export const smallGhostBtnCls = `${BTN_BASE} h-[26px] rounded-[7px] px-2 text-[12px] text-fg-muted hover:bg-hover hover:text-fg`;
 export const iconBtnCls = `${BTN_CORE} h-7 w-7 rounded-lg text-fg-muted hover:bg-hover hover:text-fg active:scale-90`;
 export const smallIconBtnCls = `${BTN_CORE} h-[26px] w-[26px] shrink-0 rounded-[7px] text-fg-muted hover:bg-hover hover:text-fg active:scale-90`;

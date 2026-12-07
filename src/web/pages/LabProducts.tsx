@@ -1,5 +1,6 @@
 import { Copy, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'wouter';
 import {
   isReferenceVesselId,
   MEDIUM_KIND_LABELS,
@@ -9,7 +10,7 @@ import {
   type VesselProduct,
 } from '../../shared/lab-products';
 import { api } from '../api';
-import { chipCls, primaryBtnCls, smallIconBtnCls } from '../components/Dialog';
+import { btnCls, chipCls, Dialog, primaryBtnCls, smallIconBtnCls, solidDangerBtnCls } from '../components/Dialog';
 import { productDetailText, ConfirmedBadge } from '../components/MediumProductPicker';
 import { useToast } from '../components/Toast';
 import { VesselChangeCalculator } from '../components/VesselChangeCalculator';
@@ -17,7 +18,8 @@ import { mediumRangeText, VesselSpecBadges } from '../components/VesselUsePicker
 import { MediumProductDialog } from '../lab-products/MediumProductDialog';
 import { VesselProductDialog } from '../lab-products/VesselProductDialog';
 import { invalidateLabProducts, useMediumProducts, useVesselProducts } from '../state/lab-products';
-import { PageHeader } from '../components/Workbench';
+import { requestEditTransition } from '../state/edit-transition';
+import { LoadError, PageHeader } from '../components/Workbench';
 
 type Tab = 'vessels' | 'media' | 'calculator';
 const TABS: { id: Tab; label: string }[] = [
@@ -31,14 +33,15 @@ export function LabProducts() {
   return (
     <div className="workbench-page">
       <PageHeader
-        eyebrow="Reference"
-        title="실험 용품"
-        note="배양 용기와 배지·혈청·항생제 제품을 등록합니다. 값은 직접 입력하거나 확인한 것만 저장되며, 기록에는 입력 당시의 사양이 보존됩니다."
+        title="제품·용품"
+        note={<>제조사·카탈로그 번호 등 실제 제품 사양을 등록합니다. 기존 기록의 사양은 그대로 보존됩니다. 드롭다운에 표시되는 이름은 <Link href="/catalog" className="text-accent hover:underline">입력 선택지</Link>에서 관리하세요.</>}
       />
       <div className="max-w-5xl">
-        <div role="tablist" aria-label="실험 용품 분류" className="flex flex-wrap gap-1.5">
+        <div role="tablist" aria-label="제품·용품 분류" className="flex flex-wrap gap-1.5">
           {TABS.map((t) => (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} className={chipCls(tab === t.id)} onClick={() => setTab(t.id)}>
+            <button key={t.id} role="tab" aria-selected={tab === t.id} className={chipCls(tab === t.id)} onClick={() => {
+              if (t.id !== tab) requestEditTransition(() => setTab(t.id));
+            }}>
               {t.label}
             </button>
           ))}
@@ -46,26 +49,61 @@ export function LabProducts() {
         <div className="mt-4">
           {tab === 'vessels' && <VesselProducts />}
           {tab === 'media' && <MediumProducts />}
-          {tab === 'calculator' && <VesselChangeCalculator />}
+          {tab === 'calculator' && <ProductCalculator />}
         </div>
       </div>
     </div>
   );
 }
 
-function VesselProducts() {
-  const { items, error } = useVesselProducts();
-  const [editing, setEditing] = useState<Partial<VesselProduct> | 'new' | null>(null);
-  const toast = useToast();
-  const remove = async (p: VesselProduct) => {
-    if (!confirm(`'${p.label}' 제품을 삭제할까요? 이미 기록된 배양의 용기 사양은 그대로 보존됩니다.`)) return;
+function ProductCalculator() {
+  const { items, error, reload } = useVesselProducts();
+  if (error) return <LoadError message="용기 제품 목록을 불러오지 못했습니다." onRetry={reload} />;
+  if (!items) return <p role="status" className="text-[13px] text-fg-muted">불러오는 중…</p>;
+  return <VesselChangeCalculator />;
+}
+
+function DeleteProduct({ group, product, onClose }: { group: 'vessels' | 'media'; product: { id: string; label: string }; onClose(): void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
     try {
-      await api(`/api/lab-products/vessels/${p.id}`, { method: 'DELETE' });
+      await api(`/api/lab-products/${group}/${product.id}`, { method: 'DELETE' });
       invalidateLabProducts();
+      onClose();
     } catch (e) {
-      toast((e as Error).message, { tone: 'error' });
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
     }
   };
+  return (
+    <Dialog
+      title="제품 삭제"
+      onClose={onClose}
+      dismissible={!busy}
+      footer={(close) => (
+        <>
+          <button className={btnCls} onClick={close} disabled={busy}>취소</button>
+          <button className={solidDangerBtnCls} onClick={() => void remove()} disabled={busy}>
+            {busy ? '삭제 중…' : error ? '다시 삭제' : '영구 삭제'}
+          </button>
+        </>
+      )}
+    >
+      <p className="text-[13px] text-fg">‘{product.label}’ 제품을 삭제할까요? 삭제는 되돌릴 수 없고 이미 저장된 기록의 제품 정보는 바뀌지 않습니다.</p>
+      {error && <p role="alert" className="mt-2 text-[13px] text-danger">{error}</p>}
+    </Dialog>
+  );
+}
+
+function VesselProducts() {
+  const { items, error, reload } = useVesselProducts();
+  const [editing, setEditing] = useState<Partial<VesselProduct> | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<VesselProduct | null>(null);
+  const toast = useToast();
   return (
     <section>
       <div className="mb-3 flex items-center justify-between gap-3">
@@ -76,9 +114,10 @@ function VesselProducts() {
           <Plus size={14} /> 용기 제품 등록
         </button>
       </div>
-      {error && <p className="text-[13px] text-danger">{error}</p>}
       <ul className="divide-y divide-line rounded-xl border border-line bg-surface" aria-label="용기 제품 목록">
-        {!items && !error && <li className="px-4 py-3 text-[13px] text-fg-muted">불러오는 중…</li>}
+        {error && <li className="px-4"><LoadError message="용기 제품 목록을 불러오지 못했습니다." onRetry={reload} /></li>}
+        {!items && !error && <li role="status" className="px-4 py-3 text-[13px] text-fg-muted">불러오는 중…</li>}
+        {items?.length === 0 && <li className="px-4 py-3 text-[13px] text-fg-muted">등록된 용기 제품이 없습니다.</li>}
         {items?.map((p) => {
           const reference = isReferenceVesselId(p.id);
           return (
@@ -110,8 +149,8 @@ function VesselProducts() {
                   <button className={smallIconBtnCls} aria-label={`${p.label} 수정`} title="수정" onClick={() => setEditing(p)}>
                     <Pencil size={14} />
                   </button>
-                  <button className={smallIconBtnCls} aria-label={`${p.label} 삭제`} title="삭제" onClick={() => void remove(p)}>
-                    <Trash2 size={14} />
+                  <button className={smallIconBtnCls} aria-label={`${p.label} 삭제`} title="삭제" onClick={() => setDeleting(p)}>
+                    <Trash2 size={14} className="text-danger" />
                   </button>
                 </>
               )}
@@ -119,6 +158,7 @@ function VesselProducts() {
           );
         })}
       </ul>
+      {deleting && <DeleteProduct group="vessels" product={deleting} onClose={() => setDeleting(null)} />}
       {editing && (
         <VesselProductDialog
           initial={editing === 'new' ? null : editing}
@@ -134,20 +174,12 @@ function VesselProducts() {
 }
 
 function MediumProducts() {
-  const { items, error } = useMediumProducts();
+  const { items, error, reload } = useMediumProducts();
   const [kind, setKind] = useState<MediumProductKind | 'all'>('all');
   const [editing, setEditing] = useState<MediumProduct | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<MediumProduct | null>(null);
   const toast = useToast();
-  const shown = items?.filter((p) => kind === 'all' || p.kind === kind);
-  const remove = async (p: MediumProduct) => {
-    if (!confirm(`'${p.label}' 제품을 삭제할까요? 이미 저장된 조제 계획의 제품 정보는 그대로 보존됩니다.`)) return;
-    try {
-      await api(`/api/lab-products/media/${p.id}`, { method: 'DELETE' });
-      invalidateLabProducts();
-    } catch (e) {
-      toast((e as Error).message, { tone: 'error' });
-    }
-  };
+  const shown = kind === 'all' ? items : items?.filter((p) => p.kind === kind);
   return (
     <section>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -165,10 +197,16 @@ function MediumProducts() {
           <Plus size={14} /> 제품 등록
         </button>
       </div>
-      {error && <p className="text-[13px] text-danger">{error}</p>}
       <ul className="divide-y divide-line rounded-xl border border-line bg-surface" aria-label="배지·시약 제품 목록">
-        {!items && !error && <li className="px-4 py-3 text-[13px] text-fg-muted">불러오는 중…</li>}
-        {shown?.length === 0 && <li className="px-4 py-3 text-[13px] text-fg-muted">등록된 제품이 없습니다.</li>}
+        {error && <li className="px-4"><LoadError message="배지·시약 제품 목록을 불러오지 못했습니다." onRetry={reload} /></li>}
+        {!items && !error && <li role="status" className="px-4 py-3 text-[13px] text-fg-muted">불러오는 중…</li>}
+        {items?.length === 0 && <li className="px-4 py-3 text-[13px] text-fg-muted">등록된 제품이 없습니다.</li>}
+        {items && items.length > 0 && shown?.length === 0 && (
+          <li className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px] text-fg-muted">
+            이 분류에 해당하는 제품이 없습니다.
+            <button type="button" className="text-accent underline" onClick={() => setKind('all')}>필터 지우기</button>
+          </li>
+        )}
         {shown?.map((p) => (
           <li key={p.id} className="flex items-start gap-3 px-4 py-3" data-testid="medium-product-row">
             <div className="min-w-0 flex-1">
@@ -190,12 +228,13 @@ function MediumProducts() {
             <button className={smallIconBtnCls} aria-label={`${p.label} 수정`} title="수정" onClick={() => setEditing(p)}>
               <Pencil size={14} />
             </button>
-            <button className={smallIconBtnCls} aria-label={`${p.label} 삭제`} title="삭제" onClick={() => void remove(p)}>
-              <Trash2 size={14} />
+            <button className={smallIconBtnCls} aria-label={`${p.label} 삭제`} title="삭제" onClick={() => setDeleting(p)}>
+              <Trash2 size={14} className="text-danger" />
             </button>
           </li>
         ))}
       </ul>
+      {deleting && <DeleteProduct group="media" product={deleting} onClose={() => setDeleting(null)} />}
       {editing && (
         <MediumProductDialog
           initial={editing === 'new' ? null : editing}

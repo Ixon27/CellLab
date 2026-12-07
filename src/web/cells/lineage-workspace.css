@@ -301,7 +301,6 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   padding: 10px 14px;
   border-bottom: 1px solid var(--pr-line);
 }
-.cell-graph-options > div,
 .cell-graph-options label {
   display: flex;
   flex-wrap: wrap;
@@ -324,6 +323,7 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   min-height: 28px;
 }
 .cell-graph {
+  /* Keep the wheel zoom hit area confined to the actual canvas. */
   height: clamp(330px, 52dvh, 580px);
   position: relative;
   min-width: 0;
@@ -331,12 +331,14 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 .pr-scrim:has(.cell-graph-focus) {
   padding: 46px 18px 18px;
 }
-:root .pr-dialog:has(.cell-graph-focus) {
+:root .pr-dialog:has(.cell-graph-focus),
+:root[data-theme='dark'] .pr-dialog:has(.cell-graph-focus) {
   height: 100%;
   max-height: none;
   /* Shared record dialogs have a fixed inline max-width; the graph uses the available window. */
   max-width: none !important;
-  background: var(--pr-raised);
+  background: var(--pr-reading);
+  backdrop-filter: none;
 }
 .pr-dialog > :has(> .cell-graph-focus) {
   padding: 0;
@@ -841,7 +843,14 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   font-size: 13px;
   font-weight: 500;
 }
-.cell-log-filter-toggle:is([aria-expanded='true'], [data-active]) {
+.cell-workspace .cell-jump-to-selection,
+.cell-journal-return:not([data-return-to-row]) {
+  display: none;
+}
+.cell-journal-return {
+  margin-top: 8px;
+}
+.cell-log-filter-toggle:is([aria-expanded='true'], [aria-pressed='true'], [data-active]) {
   border-color: var(--pr-line-strong);
   background: var(--pr-sunken);
 }
@@ -1294,6 +1303,11 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   outline: 2px solid var(--pr-accent);
   outline-offset: 2px;
 }
+.cell-ws-journal h3:focus-visible,
+.cell-selection .cell-sel-title:focus-visible {
+  outline: 2px solid var(--pr-accent);
+  outline-offset: 2px;
+}
 @container (max-width: 850px) {
   .cell-workspace-columns {
     grid-template-columns: minmax(0, 1fr);
@@ -1306,6 +1320,13 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
     margin: 0;
     padding: 0;
     overflow: visible;
+  }
+  .cell-workspace .cell-jump-to-selection,
+  .cell-journal-return:not([data-return-to-row]) {
+    display: inline-flex;
+  }
+  .cell-ws-graph .cell-graph {
+    height: clamp(260px, 45dvh, 360px);
   }
 }
 @media (max-width: 1100px) {
@@ -1323,8 +1344,5 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   .pr-scrim:has(.cell-graph-focus) {
     padding-inline: 8px;
     padding-bottom: 8px;
-  }
-  .cell-ws-graph .cell-graph {
-    height: clamp(260px, 45dvh, 360px);
   }
 }

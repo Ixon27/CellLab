@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { CellLineDto, CultureDto, LogDto, LotDto, ProfileDto } from '../../../shared/cell-line';
 import type { CultureVesselUse } from '../../../shared/lab-products';
 import { api } from '../../api';
-import { Dialog, Field, inputCls, primaryBtnCls, smallBtnCls } from '../../components/Dialog';
+import { Dialog, Field, ghostBtnCls, inputCls, primaryBtnCls, smallBtnCls } from '../../components/Dialog';
 import { OptionCombobox } from '../../components/OptionCombobox';
 import { VesselUsePicker } from '../../components/VesselUsePicker';
 import { useToast } from '../../components/Toast';
@@ -10,10 +10,10 @@ import { executionProfile } from '../culture-plan-state';
 import { ObservationForm } from '../operations/ObservationForm';
 import { FeedForm } from '../operations/OperationForms';
 import { FreezeForm, PassageForm } from '../operations/HarvestForms';
-import { composeOperationNote, isoFromInput, localInput, PlanRecordSection } from '../operations/common';
-import type { ProtocolRunEdit } from '../../../shared/protocol-run';
+import { composeOperationNote, FormError, isoFromInput, localInput, PlanRecordSection, RecordGuide, RecordIssue, RecordTarget, useRecordDraft, useRecordError } from '../operations/common';
+import { requestEditTransition } from '../../state/edit-transition';
 import { RESERVED_EXTRA_KEYS } from '../../../shared/culture-operations';
-import { initialRunEdit, ProtocolRunSection } from '../ProtocolRun';
+import { ProtocolRunSection, useProtocolRunDraft } from '../ProtocolRun';
 
 interface Props {
   line: CellLineDto;
@@ -41,20 +41,23 @@ const otherLogs = { harvest: '수확', treatment: '처리', mycoplasma: '마이�
 interface ThawTarget {
   vessel: string;
   use: CultureVesselUse | null;
+  useValid: boolean;
   label: string;
 }
-const newThawTarget = (): ThawTarget => ({ vessel: '', use: null, label: '' });
+const newThawTarget = (): ThawTarget => ({ vessel: '', use: null, useValid: true, label: '' });
 
 function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const formId = useId();
+  const { root, error, clearError, showError, validate } = useRecordError();
   const [label, setLabel] = useState('');
   const [at, setAt] = useState(() => localInput(p.initialLog?.at ?? p.initialAt ?? Date.now()));
   const [passage, setPassage] = useState(String(p.lot?.passage ?? p.culture?.passage ?? 0));
   const [vials, setVials] = useState('1');
   const [vessel, setVessel] = useState('');
   const [use, setUse] = useState<CultureVesselUse | null>(null);
+  const [useValid, setUseValid] = useState(true);
   const [thawTargets, setThawTargets] = useState<ThawTarget[]>([newThawTarget()]);
   const [profile, setProfile] = useState(executionProfile(p.profiles, p.culture).profile?.id ?? '');
   const [location, setLocation] = useState('');
@@ -73,7 +76,9 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
     totalCells: String(p.initialLog?.totalCells ?? ''),
   });
   const [records, setRecords] = useState<Record<string, string>>({});
-  const [protocolRun, setProtocolRun] = useState<ProtocolRunEdit>(() => initialRunEdit(p.initialLog?.protocolRun));
+  const protocol = useProtocolRunDraft(p.initialLog?.protocolRun);
+  const target = p.lot?.label ?? p.culture?.label ?? p.line.name;
+  const draft = useRecordDraft({ label, at, passage, vials, vessel, use, useValid, thawTargets, profile, location, supplierLot, cellsPerVial, status, type, note, mycoplasma, extra, metrics, records }, save, `${target} · ${titles[action]}`, undefined, protocol.dirty);
   const stage = action === 'lot' || action === 'culture' ? 'stock' : action === 'thaw' ? 'thaw' : 'feed';
   const usedProfile =
     action === 'culture' || action === 'thaw'
@@ -84,9 +89,23 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
   const runProfile = usedProfile ?? p.profiles.find((v) => v.isActive) ?? null;
   const patchTarget = (i: number, change: Partial<ThawTarget>) => setThawTargets((old) => old.map((t, j) => (j === i ? { ...t, ...change } : t)));
   async function save() {
-    setBusy(true);
-    setError(null);
+    if (busy) return false;
+    clearError();
     try {
+      validate();
+      setBusy(true);
+      if (action === 'culture' && !useValid)
+        throw new RecordIssue('선택한 배양 용기의 개수와 부피를 확인하세요.', '[data-testid="vessel-use-picker"] input');
+      if (action === 'culture' && !use && !vessel.trim())
+        throw new RecordIssue('배양 용기를 선택하거나 직접 입력하세요.', '[data-vessel-text] input');
+      if (action === 'thaw') {
+        const invalid = thawTargets.findIndex((t) => !t.useValid);
+        if (invalid !== -1)
+          throw new RecordIssue(`용기 ${invalid + 1}의 개수와 부피를 확인하세요.`, `[data-thaw-target="${invalid}"] [data-testid="vessel-use-picker"] input`);
+        const missing = thawTargets.findIndex((t) => !t.use && !t.vessel.trim());
+        if (missing !== -1)
+          throw new RecordIssue(`용기 ${missing + 1}을(를) 선택하거나 직접 입력하세요.`, `[data-thaw-target="${missing}"] [data-vessel-text] input`);
+      }
       if (p.culture && p.culture.status !== 'active' && !p.initialLog) throw new Error('종료된 배양에는 새 작업을 기록할 수 없습니다');
       const time = isoFromInput(at);
       const savedNote = p.initialLog ? note : composeOperationNote(note, usedProfile, stage, records);
@@ -118,7 +137,7 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
             : {
                 vials: Number(vials),
                 cultures: thawTargets.map((t) => ({ label: t.label, vessel: t.vessel, vesselUse: t.use })),
-                protocolRun,
+                protocolRun: protocol.value,
               }),
         };
       } else if (action === 'end') {
@@ -126,8 +145,12 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
         body = { status, at: time, note: savedNote };
       } else {
         path = p.initialLog ? `/api/logs/${p.initialLog.id}` : `/api/cultures/${p.culture!.id}/logs`;
-        if (extra.some(([k]) => !k.trim()) || new Set(extra.map(([k]) => k.trim())).size !== extra.length)
-          throw new Error('자유 항목 이름은 비어 있거나 중복될 수 없습니다');
+        const seen = new Set<string>();
+        for (const [i, [key]] of extra.entries()) {
+          if (!key.trim() || seen.has(key.trim()))
+            throw new RecordIssue('자유 항목 이름은 비어 있거나 중복될 수 없습니다.', `[data-extra-key="${i}"]`);
+          seen.add(key.trim());
+        }
         body = {
           at: time,
           type,
@@ -135,58 +158,57 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
           note: savedNote,
           mycoplasma: type === 'mycoplasma' ? mycoplasma : null,
           extra: Object.fromEntries(extra.map(([k, v]) => [k.trim(), v])),
-          protocolRun,
+          protocolRun: protocol.value,
         };
       }
       const response = await api<{ warnings?: string[] }>(path, { method: p.initialLog ? 'PUT' : 'POST', json: body });
       for (const warning of response.warnings ?? []) toast(warning);
+      draft.markSaved();
+      protocol.markSaved();
       p.onSaved();
-      p.onClose();
+      return true;
     } catch (e) {
-      setError((e as Error).message);
+      showError(e);
+      return false;
     } finally {
       setBusy(false);
     }
   }
+  const protocolSection = runFolder && (
+    <ProtocolRunSection
+      line={p.line}
+      profile={runProfile}
+      folder={runFolder}
+      value={protocol.value}
+      onChange={protocol.onChange}
+      onDefault={protocol.onDefault}
+      saved={p.initialLog ? p.initialLog.protocolRun : undefined}
+    />
+  );
   return (
     <Dialog
       title={p.initialLog ? '기록 수정' : titles[action]}
       onClose={p.onClose}
+      onRequestClose={draft.guard}
+      dismissible={!busy}
       width={680}
-      footer={
-        <button className={primaryBtnCls} disabled={busy} onClick={() => void save()}>
-          {busy ? '저장 중…' : '저장'}
-        </button>
-      }
+      footer={(close) => (
+        <>
+          <button type="button" className={ghostBtnCls} disabled={busy} onClick={close}>취소</button>
+          <button type="submit" form={formId} className={primaryBtnCls} disabled={busy}>
+            {busy ? '저장 중…' : '저장'}
+          </button>
+        </>
+      )}
     >
-      {error && (
-        <p role="alert" className="mb-3 text-sm text-danger">
-          {error}
-        </p>
-      )}
-      {!p.initialLog && (
-        <PlanRecordSection
-          profiles={p.profiles}
-          culture={p.culture}
-          profile={usedProfile}
-          stage={stage}
-          lineId={p.line.id}
-          records={records}
-          onRecords={setRecords}
-        />
-      )}
-      {runFolder && (
-        <ProtocolRunSection
-          line={p.line}
-          profile={runProfile}
-          folder={runFolder}
-          value={protocolRun}
-          onChange={setProtocolRun}
-          saved={p.initialLog ? p.initialLog.protocolRun : undefined}
-        />
-      )}
+      <form id={formId} ref={root} noValidate onSubmit={(e) => {
+        e.preventDefault();
+        void save().then((saved) => { if (saved) p.onClose(); });
+      }}>
+      <RecordTarget name={target} />
+      <fieldset disabled={busy} className="contents">
       <Field label="일시">
-        <input className={inputCls} type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
+        <input required className={inputCls} type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} />
       </Field>
       {(action === 'lot' || action === 'culture') && (
         <Field label="라벨 (비우면 자동 생성)">
@@ -195,12 +217,13 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
       )}
       {['lot', 'culture', 'thaw'].includes(action) && (
         <Field label="Passage (해동 시 기본 유지)">
-          <input className={inputCls} type="number" min="0" value={passage} onChange={(e) => setPassage(e.target.value)} />
+          <input required={action !== 'lot'} className={inputCls} type="number" min="0" value={passage} onChange={(e) => setPassage(e.target.value)} />
         </Field>
       )}
       {['lot', 'thaw'].includes(action) && (
         <Field label={`바이알 수${p.lot ? ` (남은 ${p.lot.vialsRemaining})` : ''}`}>
           <input
+            required
             type="number"
             min="1"
             max={p.lot?.vialsRemaining}
@@ -217,13 +240,15 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
             바이알 {Number(vials) || 0}개 해동 → 용기 {thawTargets.length}개
           </p>
           {thawTargets.map((t, i) => (
-            <div key={i} className="mb-3 rounded-md border border-line p-3">
+            <div key={i} data-thaw-target={i} className="mb-3 rounded-md border border-line p-3">
               <div className="mb-2 text-sm font-medium">용기 {i + 1}</div>
-              <VesselUsePicker value={t.use} onChange={(use) => patchTarget(i, { use })} />
-              {!t.use && (
-                <Field label={`용기 ${i + 1} (직접 입력)`}>
-                  <OptionCombobox category="vessel" value={t.vessel} onChange={(v) => patchTarget(i, { vessel: v })} />
-                </Field>
+              <VesselUsePicker value={t.use} onChange={(use, _product, useValid) => patchTarget(i, useValid ? { use, useValid } : { useValid })} />
+              {!t.use && t.useValid && (
+                <div data-vessel-text>
+                  <Field label={`용기 ${i + 1} (직접 입력)`}>
+                    <OptionCombobox category="vessel" value={t.vessel} onChange={(v) => patchTarget(i, { vessel: v })} />
+                  </Field>
+                </div>
               )}
               <Field label="라벨 (비우면 자동 생성)">
                 <input className={inputCls} value={t.label} onChange={(e) => patchTarget(i, { label: e.target.value })} />
@@ -242,11 +267,16 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
       )}
       {action === 'culture' && (
         <>
-          <VesselUsePicker value={use} onChange={(v) => setUse(v)} />
-          {!use && (
-            <Field label="배양 용기 (직접 입력)">
-              <OptionCombobox category="vessel" value={vessel} onChange={setVessel} />
-            </Field>
+          <VesselUsePicker value={use} onChange={(value, _product, valid) => {
+            setUseValid(valid);
+            if (valid) setUse(value);
+          }} />
+          {!use && useValid && (
+            <div data-vessel-text>
+              <Field label="배양 용기 (직접 입력)">
+                <OptionCombobox category="vessel" value={vessel} onChange={setVessel} />
+              </Field>
+            </div>
           )}
         </>
       )}
@@ -268,7 +298,7 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
       {action === 'lot' && (
         <>
           <Field label="바이알당 세포 수">
-            <input type="number" min="0" className={inputCls} value={cellsPerVial} onChange={(e) => setCellsPerVial(e.target.value)} />
+            <input type="number" min="0" step="any" className={inputCls} value={cellsPerVial} onChange={(e) => setCellsPerVial(e.target.value)} />
           </Field>
           <Field label="보관 위치">
             <input className={inputCls} value={location} onChange={(e) => setLocation(e.target.value)} />
@@ -309,6 +339,8 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
                 <input
                   type="number"
                   min="0"
+                  max={key === 'confluencyPct' || key === 'viabilityPct' ? 100 : undefined}
+                  step="any"
                   className={inputCls}
                   value={metrics[key as keyof typeof metrics]}
                   onChange={(e) => setMetrics((v) => ({ ...v, [key]: e.target.value }))}
@@ -329,6 +361,7 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
             <div key={i} className="mb-2 flex gap-2">
               <input
                 aria-label="항목 이름"
+                data-extra-key={i}
                 className={inputCls}
                 value={k}
                 onChange={(e) => setExtra((a) => a.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))}
@@ -339,12 +372,12 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
                 value={v}
                 onChange={(e) => setExtra((a) => a.map((r, j) => (j === i ? [r[0], e.target.value] : r)))}
               />
-              <button className={smallBtnCls} onClick={() => setExtra((a) => a.filter((_, j) => i !== j))}>
+              <button type="button" className={smallBtnCls} onClick={() => setExtra((a) => a.filter((_, j) => j !== i))}>
                 삭제
               </button>
             </div>
           ))}
-          <button className={smallBtnCls} onClick={() => setExtra((a) => [...a, ['', '']])}>
+          <button type="button" className={smallBtnCls} onClick={() => setExtra((a) => [...a, ['', '']])}>
             자유 항목 추가
           </button>
         </>
@@ -352,6 +385,25 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
       <Field label="메모">
         <textarea className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
+      {p.initialLog ? (
+        protocolSection && <RecordGuide changes={protocol.changes}>{protocolSection}</RecordGuide>
+      ) : (
+        <PlanRecordSection
+          profiles={p.profiles}
+          culture={p.culture}
+          profile={usedProfile}
+          stage={stage}
+          lineId={p.line.id}
+          records={records}
+          onRecords={setRecords}
+          changes={runFolder ? protocol.changes : undefined}
+        >
+          {protocolSection}
+        </PlanRecordSection>
+      )}
+      </fieldset>
+      <FormError>{error}</FormError>
+      </form>
     </Dialog>
   );
 }
@@ -370,29 +422,15 @@ export function EndCultureDialog(p: Props) {
 }
 export function PassageDialog(p: Props) {
   return p.culture ? (
-    <Dialog title="계대 · 새 용기에 접종" width={760} onClose={p.onClose}>
-      <PassageForm
-        {...p}
-        culture={p.culture}
-        onSaved={() => {
-          p.onSaved();
-          p.onClose();
-        }}
-      />
+    <Dialog title="계대 · 새 용기에 접종" width={760} onClose={p.onClose} onRequestClose={requestEditTransition}>
+      <PassageForm {...p} culture={p.culture} onComplete={p.onClose} onCancel={p.onClose} />
     </Dialog>
   ) : null;
 }
 export function FreezeDialog(p: Props) {
   return p.culture ? (
-    <Dialog title="동결 · stock 만들기" width={760} onClose={p.onClose}>
-      <FreezeForm
-        {...p}
-        culture={p.culture}
-        onSaved={() => {
-          p.onSaved();
-          p.onClose();
-        }}
-      />
+    <Dialog title="동결 · stock 만들기" width={760} onClose={p.onClose} onRequestClose={requestEditTransition}>
+      <FreezeForm {...p} culture={p.culture} onComplete={p.onClose} onCancel={p.onClose} />
     </Dialog>
   ) : null;
 }
@@ -401,18 +439,11 @@ export function LogDialog(p: Props) {
   if (!p.culture) return null;
   if (type !== 'observation' && type !== 'medium_change') return <CultureDialog {...p} action="log" />;
   return (
-    <Dialog title={type === 'observation' ? '관찰 · 형태·사진' : '배지 교체 · 추가'} width={680} onClose={p.onClose}>
+    <Dialog title={type === 'observation' ? '관찰 · 형태·사진' : '배지 교체 · 추가'} width={680} onClose={p.onClose} onRequestClose={requestEditTransition}>
       {type === 'observation' ? (
-        <ObservationForm {...p} culture={p.culture} onComplete={p.onClose} />
+        <ObservationForm key={p.initialLog?.id ?? p.culture.id} {...p} culture={p.culture} onComplete={p.onClose} onCancel={p.onClose} />
       ) : (
-        <FeedForm
-          {...p}
-          culture={p.culture}
-          onSaved={() => {
-            p.onSaved();
-            p.onClose();
-          }}
-        />
+        <FeedForm key={p.initialLog?.id ?? p.culture.id} {...p} culture={p.culture} onComplete={p.onClose} onCancel={p.onClose} />
       )}
     </Dialog>
   );

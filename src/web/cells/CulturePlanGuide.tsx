@@ -58,7 +58,7 @@ function PlanConditions({ plan, stage }: { plan: CultureExecutionPlan; stage: Pl
                           .filter((s) => kind === 'unresolved' || kind === 'none' || s.kind === kind)
                           .map((s, i) => (
                             <details key={i} className="mb-2">
-                              <summary className="cursor-pointer">{s.label}</summary>
+                              <summary className="cursor-pointer">{s.label.trim() || '출처 이름 미등록'}</summary>
                               <blockquote className="mt-2 whitespace-pre-wrap border-l-2 border-line pl-3">
                                 {s.quote || '원문 문장 미등록'}
                               </blockquote>
@@ -67,7 +67,7 @@ function PlanConditions({ plan, stage }: { plan: CultureExecutionPlan; stage: Pl
                                   등록된 원문 열기
                                 </a>
                               )}
-                              {!s.url && <p className="text-xs text-fg-muted">원문 링크 미등록 · 제공된 보고의 범위에서 확인하세요.</p>}
+                              {!/^https?:\/\//i.test(s.url ?? '') && <p className="text-xs text-fg-muted">원문 링크 미등록</p>}
                             </details>
                           ))}
                       </td>

@@ -15,6 +15,7 @@ import {
 import { inputCls, smallBtnCls, smallGhostBtnCls, smallPrimaryBtnCls } from '../components/Dialog';
 import { Markdown } from '../components/Markdown';
 import { fillProtocol, useCellProtocols } from './cell-protocols';
+import { changeRunStep, typedRunStep } from './operations/record-drafts';
 import './cell-protocols.css';
 
 interface StepRow {
@@ -74,8 +75,23 @@ function StepList({
 
 const SAVED = '__saved';
 /** What an edit form starts from: the record's saved run as it was performed, or no protocol. */
-export function initialRunEdit(saved: ProtocolRun | null | undefined): ProtocolRunEdit {
+function initialRunEdit(saved: ProtocolRun | null | undefined): ProtocolRunEdit {
   return saved ? { deviations: runDeviations(saved) } : null;
+}
+
+export function useProtocolRunDraft(saved?: ProtocolRun | null) {
+  const [state, setState] = useState(() => {
+    const value = initialRunEdit(saved);
+    return { value, baseline: value };
+  });
+  return {
+    value: state.value,
+    changes: state.value?.deviations.length ?? 0,
+    dirty: JSON.stringify(state.value) !== JSON.stringify(state.baseline),
+    onChange: (value: ProtocolRunEdit) => setState((current) => ({ ...current, value })),
+    onDefault: (value: ProtocolRunEdit) => setState({ value, baseline: value }),
+    markSaved: () => setState((current) => ({ ...current, baseline: current.value })),
+  };
 }
 
 /**
@@ -90,6 +106,7 @@ export function ProtocolRunSection({
   folder,
   value,
   onChange,
+  onDefault,
   saved,
   performed,
 }: {
@@ -102,18 +119,19 @@ export function ProtocolRunSection({
   saved?: ProtocolRun | null;
   /** This run's own values (see performedFields), shown in the steps as they will be saved. */
   performed?: SopValues;
+  onDefault?: (next: ProtocolRunEdit) => void;
 }) {
   const { items, error } = useCellProtocols(line.id);
   const editingRecord = saved !== undefined;
   const [chosen, setChosen] = useState(editingRecord);
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<{ index: number; before: string | null } | null>(null);
   const [draft, setDraft] = useState('');
   // Default to the first protocol of the operation's folder once the list arrives, unless the user already chose.
   useEffect(() => {
     if (chosen || value || !items) return;
     const first = items.find((p) => p.folder === folder);
-    if (first) onChange({ protocolId: first.id, protocolUpdatedAt: first.updatedAt, deviations: [] });
-  }, [items, folder, chosen, value, onChange]);
+    if (first) (onDefault ?? onChange)({ protocolId: first.id, protocolUpdatedAt: first.updatedAt, deviations: [] });
+  }, [items, folder, chosen, value, onChange, onDefault]);
   const revising = !!value && !('protocolId' in value);
   const protocol = value && 'protocolId' in value ? (items?.find((p) => p.id === value.protocolId) ?? null) : null;
   const steps = useMemo(
@@ -128,9 +146,8 @@ export function ProtocolRunSection({
   const changes = new Map((value?.deviations ?? []).map((d) => [d.index, d.text]));
   const rows: StepRow[] = steps.map((s) => ({ index: s.index, section: s.section, original: s.text, modified: changes.get(s.index) ?? null }));
   function setChange(index: number, text: string | null) {
-    if (!value) return;
-    const rest = value.deviations.filter((d) => d.index !== index);
-    onChange({ ...value, deviations: text === null ? rest : [...rest, { index, text }].sort((a, b) => a.index - b.index) });
+    const next = changeRunStep(value, index, text);
+    if (next !== value) onChange(next);
   }
   if (error) return <p className="mb-3 text-sm text-danger">{error}</p>;
   if (!items) return <p className="mb-3 text-sm text-fg-muted">프로토콜을 불러오는 중…</p>;
@@ -182,36 +199,42 @@ export function ProtocolRunSection({
       {(protocol || revising) && (
         <>
           <p className="mt-1.5 text-xs text-fg-muted">
-            단계의 <strong>이번만 수정</strong>은 이 기록에만 남습니다. 원본 프로토콜은 바뀌지 않으며 기록에는 원래 단계가 취소선으로 함께 남습니다.
+            입력한 <strong>이번만 수정</strong>은 적용을 따로 누르지 않아도 기록 저장에 포함됩니다. 원본 프로토콜은 바뀌지 않으며 이 기록에는 원래 단계가 취소선으로 함께 남습니다.
           </p>
-          <div className="mt-3 max-h-[420px] overflow-y-auto pr-1">
+          <div className="mt-3">
             {rows.length === 0 && <p className="text-sm text-fg-muted">본문에 단계가 없습니다.</p>}
             <StepList
               steps={rows}
               renderEditor={(step) =>
-                editing === step.index && (
+                editing?.index === step.index && (
                   <div className="mt-1.5 space-y-1.5">
                     <textarea
                       aria-label="이번에 실제로 한 방법"
                       className={inputCls}
                       rows={3}
                       autoFocus
+                      maxLength={5000}
                       value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
+                      onChange={(e) => {
+                        setDraft(e.target.value);
+                        setChange(step.index, typedRunStep(e.target.value, step.original, editing.before));
+                      }}
                     />
                     <div className="flex gap-1.5">
                       <button
                         type="button"
                         className={smallPrimaryBtnCls}
-                        disabled={!draft.trim() || draft.trim() === step.original}
+                        disabled={!draft.trim()}
                         onClick={() => {
-                          setChange(step.index, draft.trim());
                           setEditing(null);
                         }}
                       >
                         적용
                       </button>
-                      <button type="button" className={smallGhostBtnCls} onClick={() => setEditing(null)}>
+                      <button type="button" className={smallGhostBtnCls} onClick={() => {
+                        setChange(step.index, editing.before);
+                        setEditing(null);
+                      }}>
                         취소
                       </button>
                     </div>
@@ -219,14 +242,14 @@ export function ProtocolRunSection({
                 )
               }
               renderActions={(step) =>
-                editing !== step.index && (
+                editing?.index !== step.index && (
                   <div className="protocol-run-actions">
                     <button
                       type="button"
                       className={smallBtnCls}
                       onClick={() => {
-                        setDraft(step.modified || step.original);
-                        setEditing(step.index);
+                        setDraft(step.modified ?? step.original);
+                        setEditing({ index: step.index, before: step.modified });
                       }}
                     >
                       {step.modified === null ? '이번만 수정' : '다시 수정'}

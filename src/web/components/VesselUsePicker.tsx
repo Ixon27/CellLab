@@ -41,8 +41,8 @@ export function mediumRangeText(product: VesselProduct, usedWells: number): stri
 
 /**
  * Choose a vessel product + how many of its wells a culture uses (+ optional medium volume in mL).
- * `onChange` gets `null` while nothing valid is selected: the caller's free-text vessel stays authoritative then,
- * and `legacyVessel` is only displayed, never overwritten.
+ * `onChange` distinguishes an explicit removal (null, valid) from incomplete product inputs (null, invalid).
+ * `legacyVessel` is only displayed, never overwritten.
  */
 export function VesselUsePicker({
   value,
@@ -53,7 +53,7 @@ export function VesselUsePicker({
   disabled = false,
 }: {
   value: CultureVesselUse | null;
-  onChange(use: CultureVesselUse | null, product: VesselProduct | null): void;
+  onChange(use: CultureVesselUse | null, product: VesselProduct | null, valid: boolean): void;
   legacyVessel?: string;
   withMedium?: boolean;
   finalVolume?: boolean;
@@ -66,6 +66,7 @@ export function VesselUsePicker({
   const perVessel = (use: CultureVesselUse | null) =>
     use?.mediumMl == null || !use.usedWells ? '' : String(Number((use.mediumMl / use.usedWells).toPrecision(6)));
   const [medium, setMedium] = useState(() => perVessel(value));
+  const [badMedium, setBadMedium] = useState(false);
 
   // Follow an external change (e.g. a dialog switching to another culture) without fighting local typing.
   useEffect(() => {
@@ -75,6 +76,7 @@ export function VesselUsePicker({
     setMedium((text) =>
       text.trim() !== '' && value.mediumMl !== null && Math.abs(Number(text) * value.usedWells - value.mediumMl) < 1e-6 ? text : perVessel(value),
     );
+    setBadMedium(false);
   }, [value?.vesselProductId, value?.usedWells, value?.mediumMl]);
 
   const product = useMemo(() => items?.find((p) => p.id === productId) ?? null, [items, productId]);
@@ -82,14 +84,15 @@ export function VesselUsePicker({
   const wellsValid = wells.trim() !== '' && Number.isInteger(usedWells) && usedWells >= 1 && usedWells <= MAX_USED_WELLS;
   const countLabel = product && product.wellsPerUnit > 1 ? '사용한 well 수' : '용기 개수';
   const mediumNum = medium.trim() === '' ? null : Number(medium);
-  const mediumValid = mediumNum === null || (Number.isFinite(mediumNum) && mediumNum > 0);
+  const mediumValid = !badMedium && (mediumNum === null || (Number.isFinite(mediumNum) && mediumNum > 0));
 
-  const emit = (id: string, w: string, m: string) => {
+  const emit = (id: string, w: string, m: string, invalidMedium = badMedium) => {
     const p = items?.find((x) => x.id === id) ?? null;
     const n = Number(w);
     const mm = m.trim() === '' ? null : Number(m);
-    const ok = p && w.trim() !== '' && Number.isInteger(n) && n >= 1 && n <= MAX_USED_WELLS && (mm === null || (Number.isFinite(mm) && mm > 0));
-    onChange(ok ? { vesselProductId: id, usedWells: n, mediumMl: withMedium && mm !== null ? mm * n : null } : null, ok ? p : null);
+    const ok = p && w.trim() !== '' && Number.isInteger(n) && n >= 1 && n <= MAX_USED_WELLS
+      && (!withMedium || (!invalidMedium && (mm === null || (Number.isFinite(mm) && mm > 0))));
+    onChange(ok ? { vesselProductId: id, usedWells: n, mediumMl: withMedium && mm !== null ? mm * n : null } : null, ok ? p : null, !id || !!ok);
   };
 
   const area = product && wellsValid ? vesselArea(product, usedWells) : null;
@@ -111,6 +114,7 @@ export function VesselUsePicker({
             const nextWells = next && next.wellsPerUnit === 1 ? '1' : '';
             setProductId(e.target.value);
             setWells(nextWells);
+            if (!e.target.value) setBadMedium(false);
             emit(e.target.value, nextWells, medium);
           }}
         >
@@ -175,8 +179,10 @@ export function VesselUsePicker({
                   disabled={disabled}
                   value={medium}
                   onChange={(e) => {
+                    const invalid = e.target.validity.badInput;
+                    setBadMedium(invalid);
                     setMedium(e.target.value);
-                    emit(productId, wells, e.target.value);
+                    emit(productId, wells, e.target.value, invalid);
                   }}
                 />
               </label>

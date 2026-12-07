@@ -35,7 +35,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             role="status"
             data-closing={t.closing || undefined}
             className={`pr-toast pointer-events-auto max-w-[560px] rounded-full px-4 py-2 text-[13px] shadow-pop ${
-              t.tone === 'error' ? 'bg-danger text-white' : 'bg-inverse text-inverse-fg'
+              t.tone === 'error' ? 'bg-danger text-danger-fg' : 'bg-inverse text-inverse-fg'
             }`}
           >
             <span className="break-words">{t.message}</span>

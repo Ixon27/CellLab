@@ -1,17 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { CellLineDto, CellosaurusHit, CellosaurusInfo } from '../../shared/cell-line';
 import { api } from '../api';
 import { Dialog, inputCls, btnCls, primaryBtnCls } from '../components/Dialog';
 import { useToast } from '../components/Toast';
-import { CellLineInfoForm, emptyLine } from './CellLineInfoForm';
-import type { LineForm } from './CellLineInfoForm';
-export function RegisterCellLineDialog({ onClose, onCreated }: { onClose(): void; onCreated(line: CellLineDto): void }) {
+import { requestEditTransition, usePendingEdit } from '../state/edit-transition';
+import { CellLineInfoForm } from './CellLineInfoForm';
+import { cellLinePayload, createCellLineDraft, hasCellLineChanges, type CellLineDraft } from './cell-line-draft';
+
+export function RegisterCellLineDialog({ onClose, onCreated, onSaved }: {
+  onClose(): void;
+  onCreated(line: CellLineDto): void;
+  onSaved?(): void;
+}) {
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<CellosaurusHit[]>([]);
-  const [form, setForm] = useState<LineForm | null>(null);
+  const [form, setForm] = useState<CellLineDraft | null>(null);
+  const [nameError, setNameError] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const saving = useRef(false);
+  const saving = useRef<Promise<CellLineDto | null> | null>(null);
+  const active = useRef(false);
   const toast = useToast();
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
   useEffect(() => {
     let alive = true;
     const timer = setTimeout(() => {
@@ -36,41 +50,77 @@ export function RegisterCellLineDialog({ onClose, onCreated }: { onClose(): void
     setBusy(true);
     try {
       const { ac: cellosaurusAc, ...info } = await api<CellosaurusInfo>(`/api/cellosaurus/${ac}`);
-      setForm({ ...emptyLine, ...info, cellosaurusAc });
+      if (active.current) setForm(createCellLineDraft({ ...info, cellosaurusAc }));
     } catch (e) {
-      toast(String(e), { tone: 'error' });
+      if (active.current) toast(String(e), { tone: 'error' });
     } finally {
-      setBusy(false);
+      if (active.current) setBusy(false);
     }
   }
-  async function save() {
-    if (!form || saving.current) return;
-    saving.current = true;
+  async function persist(): Promise<CellLineDto | null> {
+    if (saving.current) return saving.current;
+    if (!form) return null;
+    const payload = cellLinePayload(form);
+    if (!payload) {
+      setNameError(true);
+      return null;
+    }
     setBusy(true);
-    try {
-      onCreated(await api<CellLineDto>('/api/cell-lines', { method: 'POST', json: form }));
-    } catch (e) {
-      toast(String(e), { tone: 'error' });
-      saving.current = false;
-      setBusy(false);
-    }
+    setSaveError(null);
+    const operation = api<CellLineDto>('/api/cell-lines', { method: 'POST', json: payload })
+      .catch((error: unknown) => {
+        if (active.current) setSaveError(error instanceof Error ? error.message : String(error));
+        return null;
+      })
+      .then(line => {
+        saving.current = null;
+        if (!active.current) return line;
+        if (line) {
+          // Both the draft and dismissal lock must be settled before a guarded close resumes.
+          flushSync(() => {
+            setForm(null);
+            setBusy(false);
+          });
+          onSaved?.();
+          toast('세포주를 등록했습니다');
+        } else {
+          setBusy(false);
+        }
+        return line;
+      });
+    saving.current = operation;
+    return operation;
   }
+  const guard = usePendingEdit({
+    dirty: form !== null && hasCellLineChanges(form),
+    save: async () => (await persist()) !== null,
+    discard: () => {
+      setForm(current => current && { ...current, value: current.baseline });
+      setNameError(false);
+      setSaveError(null);
+    },
+    label: '세포주 등록',
+  });
   return (
     <Dialog
       title="세포주 등록"
       width={780}
       onClose={onClose}
+      onRequestClose={guard}
       dismissible={!saving.current}
-      footer={
+      footer={close => (
         <>
-          <button className={btnCls} disabled={saving.current} onClick={onClose}>
+          <button type="button" className={btnCls} disabled={!!saving.current} onClick={close}>
             취소
           </button>
-          <button className={primaryBtnCls} disabled={!form || busy} onClick={save}>
-            저장
+          <button type="button" className={primaryBtnCls} disabled={!form || busy} onClick={async () => {
+            const line = await persist();
+            if (line && active.current) requestEditTransition(() => onCreated(line));
+          }}>
+            {saving.current ? '저장 중…' : '저장'}
           </button>
         </>
-      }
+      )}
     >
       {!form ? (
         <div className="grid gap-3">
@@ -89,12 +139,19 @@ export function RegisterCellLineDialog({ onClose, onCreated }: { onClose(): void
               </div>
             </button>
           ))}
-          <button className={btnCls} onClick={() => setForm({ ...emptyLine })}>
+          <button type="button" className={btnCls} disabled={busy} onClick={() => setForm(createCellLineDraft())}>
             Cellosaurus 없이 직접 입력
           </button>
         </div>
       ) : (
-        <CellLineInfoForm value={form} onChange={setForm} />
+        <fieldset disabled={busy} className="min-w-0">
+          <CellLineInfoForm value={form.value} nameError={nameError} onChange={value => {
+            if (value.name !== form.value.name) setNameError(false);
+            setSaveError(null);
+            setForm({ ...form, value });
+          }} />
+          {saveError && <p role="alert" className="mt-3 text-sm text-danger">{saveError}</p>}
+        </fieldset>
       )}
     </Dialog>
   );

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Link, useLocation } from 'wouter';
 import * as Plot from '@observablehq/plot';
-import { ArrowLeft, ChevronRight, Ellipsis, Plus, Trash2, TriangleAlert, X } from 'lucide-react';
+import { ArrowLeft, Ban, ChevronRight, Ellipsis, Plus, RotateCcw, Trash2, TriangleAlert } from 'lucide-react';
 import {
   computeBradford,
   applyPlate,
@@ -10,11 +10,13 @@ import {
   type BradfordData,
   type BradfordResult,
   type Rep,
-  type SampleFlag,
 } from '../../shared/bradford';
 import type { CellLineDetailDto, CellLineListItem } from '../../shared/cell-line';
+import { DEFAULT_LOADING } from '../../shared/western-defaults';
 import { api } from '../api';
-import { Dialog, btnCls, iconBtnCls, inputCls, primaryBtnCls, smallIconBtnCls } from '../components/Dialog';
+import { Dialog, btnCls, iconBtnCls, inputCls, primaryBtnCls, smallIconBtnCls, solidDangerBtnCls } from '../components/Dialog';
+import { DraftNumber } from '../components/DraftNumber';
+import { bradfordHandoff, flagLabels } from '../components/bradford-workspace';
 import { ProtocolPreview } from '../components/ProtocolPreview';
 import { PlotFrame } from '../components/PlotFrame';
 import { useToast } from '../components/Toast';
@@ -22,6 +24,7 @@ import { BradfordMeasure, BradfordPlateMap, plateWells, sampleHue } from '../com
 import { BradfordLoading } from '../components/BradfordLoading';
 import { LoadError, SaveStatus, StepRail, StepSection, type SaveState, type WorkflowStep } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
+import { usePendingEdit } from '../state/edit-transition';
 import { useResolvedTheme } from '../state/theme';
 import './bradford.css';
 
@@ -36,31 +39,23 @@ interface Protocol {
   body_md?: string;
   bodyMd?: string;
 }
-const flagLabels: Record<SampleFlag, string> = {
-  above_range: '표준 범위 초과',
-  below_range: '표준 범위 미만',
-  high_cv: 'CV 10% 초과',
-  no_root: '농도 역산 불가',
-  no_data: '측정값 없음',
-};
+type Removal = { name: string; description: string; apply(): void | Promise<void> };
 const numberText = (value: number | null | undefined, digits = 4) =>
   value == null ? '—' : value.toLocaleString('ko-KR', { maximumFractionDigits: digits });
 
 /** Replicate absorbances typed by hand (no plate). */
-function RepInputs({ reps, onChange }: { reps: Rep[]; onChange(reps: Rep[]): void }) {
+function RepInputs({ reps, onChange, onRemove }: { reps: Rep[]; onChange(reps: Rep[]): void; onRemove(): void }) {
   return (
     <div className="flex flex-wrap items-center gap-1">
       {reps.map((rep, i) => (
         <span key={i} className="inline-flex items-center">
-          <input
+          <DraftNumber
             aria-label={`반복 ${i + 1} 흡광도`}
-            type="number"
+            nullable
             step="any"
             className={`${inputCls} w-[76px] ${rep.excluded ? 'line-through opacity-45' : ''}`}
-            value={rep.abs ?? ''}
-            onChange={(e) =>
-              onChange(reps.map((r, j) => (j === i ? { ...r, abs: e.target.value === '' ? null : Number(e.target.value) } : r)))
-            }
+            value={rep.abs}
+            onCommit={(abs) => onChange(reps.map((r, j) => j === i ? { ...r, abs } : r))}
           />
           <button
             title={rep.excluded ? '계산에 다시 포함' : '계산에서 제외'}
@@ -69,7 +64,7 @@ function RepInputs({ reps, onChange }: { reps: Rep[]; onChange(reps: Rep[]): voi
             className={`${smallIconBtnCls} ${rep.excluded ? 'text-warning' : ''}`}
             onClick={() => onChange(reps.map((r, j) => (j === i ? { ...r, excluded: !r.excluded } : r)))}
           >
-            <X size={12} />
+            {rep.excluded ? <RotateCcw size={12} aria-hidden /> : <Ban size={12} aria-hidden />}
           </button>
         </span>
       ))}
@@ -83,13 +78,13 @@ function RepInputs({ reps, onChange }: { reps: Rep[]; onChange(reps: Rep[]): voi
         <Plus size={13} />
       </button>
       <button
-        className={`${smallIconBtnCls} text-[15px]`}
+        className={smallIconBtnCls}
         aria-label="마지막 반복 삭제"
         title="마지막 반복 삭제"
         disabled={reps.length <= 1}
-        onClick={() => onChange(reps.slice(0, -1))}
+        onClick={onRemove}
       >
-        −
+        <Trash2 size={13} aria-hidden />
       </button>
     </div>
   );
@@ -125,12 +120,17 @@ export function BradfordEditor({ id }: { id: string }) {
     [protocol, setProtocol] = useState<Protocol | null>(null),
     [showProtocol, setShowProtocol] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [removal, setRemoval] = useState<Removal | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removedRows, setRemovedRows] = useState(0);
+  const editor = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const revision = useRef(0),
     savedRevision = useRef(0),
     queue = useRef(Promise.resolve()),
     deleted = useRef(false),
-    latest = useRef<Detail | null>(null);
+    latest = useRef<Detail | null>(null),
+    persisted = useRef<Detail | null>(null);
   const toast = useToast(),
     [, navigate] = useLocation();
   const theme = useResolvedTheme();
@@ -138,6 +138,7 @@ export function BradfordEditor({ id }: { id: string }) {
   useEffect(() => {
     if (!initial) return;
     latest.current = initial;
+    persisted.current = initial;
     setDetail(initial);
   }, [initial]);
   useEffect(() => {
@@ -189,7 +190,8 @@ export function BradfordEditor({ id }: { id: string }) {
         method: 'PUT',
         json: { title: current.assay.title, performedAt: current.assay.performed_at, protocolId: current.assay.protocol_id, data: current.data },
       });
-      savedRevision.current = version;
+      persisted.current = response;
+      savedRevision.current = Math.max(savedRevision.current, version);
       if (version !== revision.current || deleted.current) return;
       latest.current = response;
       setDetail(response);
@@ -207,7 +209,26 @@ export function BradfordEditor({ id }: { id: string }) {
     const timer = setTimeout(() => void flush().catch(reportSaveError), 800);
     return () => clearTimeout(timer);
   }, [detail, flush, reportSaveError]);
-  useEffect(() => () => { void flush().catch(reportSaveError); }, [flush, reportSaveError]);
+  async function saveEdits() {
+    try {
+      while (!deleted.current && revision.current !== savedRevision.current) await flush();
+      return !deleted.current && revision.current === savedRevision.current;
+    } catch (cause) {
+      reportSaveError(cause);
+      return false;
+    }
+  }
+  usePendingEdit({
+    dirty: saveState !== 'saved',
+    save: saveEdits,
+    discard: () => {
+      savedRevision.current = ++revision.current;
+      latest.current = persisted.current;
+      setDetail(persisted.current);
+      setSaveState('saved');
+    },
+    label: '단백질 정량',
+  });
   function change(next: Detail) {
     revision.current++;
     latest.current = next;
@@ -215,7 +236,8 @@ export function BradfordEditor({ id }: { id: string }) {
     setSaveState('pending');
   }
   function update(data: BradfordData) {
-    if (detail) change({ ...detail, data: applyPlate(data) });
+    const current = latest.current;
+    if (current) change({ ...current, data: applyPlate(data) });
   }
   const result = useMemo(() => (detail ? computeBradford(detail.data) : null), [detail?.data]);
   const chart = useMemo<Plot.PlotOptions | null>(() => {
@@ -284,31 +306,34 @@ export function BradfordEditor({ id }: { id: string }) {
       toast(e instanceof Error ? e.message : '붙여넣기에 실패했습니다', { tone: 'error' });
     }
   }
-  async function makeWestern(loading: NonNullable<BradfordData['loading']>) {
-    if (!detail) return;
-    try {
-      await flush();
-      const res = await api<{ run: { id: string } }>('/api/western', {
-        method: 'POST',
-        json: { fromBradford: { id, sampleIndexes: selected }, loading },
-      });
-      navigate(`/western/${res.run.id}`);
-    } catch (e) {
-      toast(e instanceof Error ? e.message : '실험 생성에 실패했습니다', { tone: 'error' });
+  async function makeWestern(loading: NonNullable<BradfordData['loading']>, sampleIndexes: number[]) {
+    const invalid = editor.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
+    if (invalid) {
+      invalid.focus();
+      throw new Error('표시된 수치 입력을 확인한 후 다시 시도하세요');
     }
+    const version = revision.current;
+    if (!(await saveEdits())) throw new Error('정량 실험이 저장되지 않아 보내지 못했습니다');
+    if (version !== revision.current) throw new Error('정량 데이터가 변경되었습니다. 시료를 확인한 후 다시 시도하세요');
+    const res = await api<{ run: { id: string } }>('/api/western', {
+      method: 'POST',
+      json: { fromBradford: { id, sampleIndexes }, loading },
+    });
+    navigate(`/western/${res.run.id}`);
   }
-  async function remove() {
-    setMenuOpen(false);
-    if (!window.confirm('이 정량 실험을 삭제할까요?')) return;
+
+  async function removeAssay() {
     try {
       deleted.current = true;
       await queue.current.catch(() => {});
       await api(`/api/bradford/${id}`, { method: 'DELETE' });
+      savedRevision.current = revision.current;
+      setSaveState('saved');
       navigate('/bradford');
-    } catch (e) {
+    } catch (cause) {
       deleted.current = false;
       void flush().catch(reportSaveError);
-      toast(e instanceof Error ? e.message : '삭제에 실패했습니다', { tone: 'error' });
+      throw cause;
     }
   }
   if (error) return <LoadError message={error} onRetry={reload} />;
@@ -328,6 +353,32 @@ export function BradfordEditor({ id }: { id: string }) {
   const pointsNeeded = d.fit === 'linear' ? 3 : 4;
   const pointsReady = result.standards.filter((s) => s.corrected !== null).length;
   const quantified = result.samples.filter((s) => s.stockUgPerUl !== null).length;
+  const handoff = bradfordHandoff(d.samples, result, d.loading ?? DEFAULT_LOADING, selected);
+  function askRemoveRow(kind: 'standard' | 'sample', index: number) {
+    const name = kind === 'standard' ? `표준 ${d.standards[index].conc} µg/mL` : d.samples[index].name || `시료 ${index + 1}`;
+    setRemoval({
+      name,
+      description: plate
+        ? '이 행과 well 배정을 삭제합니다. 플레이트 측정값은 유지됩니다.'
+        : '이 행과 입력한 반복 측정값을 삭제합니다. 삭제 후에는 되돌릴 수 없습니다.',
+      apply: () => {
+        if (kind === 'sample') setSelected((old) => old.flatMap((i) => i === index ? [] : [i > index ? i - 1 : i]));
+        setRemovedRows((n) => n + 1);
+        update(removePlateRow(d, kind, index));
+      },
+    });
+  }
+  function askRemoveRep(kind: 'standard' | 'sample', index: number) {
+    const row = kind === 'standard' ? d.standards[index] : d.samples[index];
+    const name = 'conc' in row ? `표준 ${row.conc} µg/mL` : row.name || `시료 ${index + 1}`;
+    const reps = row.reps.slice(0, -1);
+    const apply = () => {
+      if (kind === 'standard') update({ ...d, standards: d.standards.map((v, i) => i === index ? { ...v, reps } : v) });
+      else update({ ...d, samples: d.samples.map((v, i) => i === index ? { ...v, reps } : v) });
+    };
+    if (row.reps.at(-1)?.abs === null) apply();
+    else setRemoval({ name: `${name} · 마지막 반복값`, description: '입력한 측정값이 없어지며 되돌릴 수 없습니다.', apply });
+  }
   const steps: WorkflowStep[] = [
     {
       id: 'bf-measure',
@@ -360,20 +411,16 @@ export function BradfordEditor({ id }: { id: string }) {
     {
       id: 'bf-western',
       title: 'Western 로딩',
-      done: selected.length > 0,
-      summary: selected.length ? `${selected.length}개 선택` : '보낼 시료 선택',
+      done: handoff.chosen.length > 0,
+      summary: handoff.chosen.length ? `${handoff.chosen.length}개 선택` : '보낼 시료 선택',
     },
   ];
   const stepNumber = (stepId: string) => steps.findIndex((s) => s.id === stepId) + 1;
 
   return (
-    <div className="workbench-page">
+    <div className="workbench-page" ref={editor}>
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Link href="/bradford" className={iconBtnCls} aria-label="Bradford 목록" title="Bradford 목록" onClick={event => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || revision.current === savedRevision.current) return;
-          event.preventDefault();
-          void flush().then(() => navigate('/bradford'), reportSaveError);
-        }}>
+        <Link href="/bradford" className={iconBtnCls} aria-label="단백질 정량 목록" title="단백질 정량 목록">
           <ArrowLeft size={16} />
         </Link>
         <input
@@ -400,7 +447,14 @@ export function BradfordEditor({ id }: { id: string }) {
               <button
                 role="menuitem"
                 className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-[13px] text-danger hover:bg-danger-soft"
-                onClick={() => void remove()}
+                onClick={() => {
+                  setMenuOpen(false);
+                  setRemoval({
+                    name: detail.assay.title,
+                    description: '이 정량 실험과 측정값을 삭제합니다. 삭제 후에는 되돌릴 수 없습니다.',
+                    apply: removeAssay,
+                  });
+                }}
               >
                 <Trash2 size={14} aria-hidden /> 정량 실험 삭제
               </button>
@@ -417,7 +471,7 @@ export function BradfordEditor({ id }: { id: string }) {
 
       {plate && (
         <StepSection id="bf-map" n={stepNumber('bf-map')} title="well 배정" hint="어느 칸이 어떤 표준·시료인지 칠해 주세요">
-          <BradfordPlateMap data={d} onChange={update} />
+          <BradfordPlateMap key={removedRows} data={d} onChange={update} />
         </StepSection>
       )}
 
@@ -485,7 +539,15 @@ export function BradfordEditor({ id }: { id: string }) {
                 aria-label="농도 단위"
                 className={`${inputCls} w-[104px]`}
                 value={concentrationUnit}
-                onChange={(e) => setConcentrationUnit(e.target.value === 'mg' ? 'mg' : 'ug')}
+                onChange={(e) => {
+                  const invalid = editor.current?.querySelector<HTMLInputElement>('input[data-bf-concentration][aria-invalid="true"]');
+                  if (invalid) {
+                    invalid.focus();
+                    invalid.reportValidity();
+                    return;
+                  }
+                  setConcentrationUnit(e.target.value === 'mg' ? 'mg' : 'ug');
+                }}
               >
                 <option value="ug">µg/mL</option>
                 <option value="mg">mg/mL</option>
@@ -539,16 +601,22 @@ export function BradfordEditor({ id }: { id: string }) {
                   {d.standards.map((s, i) => (
                     <tr key={i}>
                       <td>
-                        <input
+                        <DraftNumber
                           aria-label={`표준 ${i + 1} 농도`}
-                          type="number"
-                          min="0"
+                          data-bf-concentration
+                          min={0}
                           step="any"
                           className={`${inputCls} w-[84px]`}
                           value={s.conc / unitFactor}
-                          onChange={(e) =>
-                            update({ ...d, standards: d.standards.map((v, j) => (i === j ? { ...v, conc: Number(e.target.value) * unitFactor } : v)) })
-                          }
+                          validate={(value) => {
+                            if (value === null) return undefined;
+                            const conc = value * unitFactor;
+                            if (!Number.isFinite(conc)) return '농도가 너무 큽니다';
+                            if (d.standards.some((v, j) => j !== i && v.conc === conc)) return '이미 입력한 표준 농도입니다';
+                          }}
+                          onCommit={(value) => {
+                            if (value !== null) update({ ...d, standards: d.standards.map((v, j) => i === j ? { ...v, conc: value * unitFactor } : v) });
+                          }}
                         />
                       </td>
                       <td>
@@ -557,6 +625,7 @@ export function BradfordEditor({ id }: { id: string }) {
                         ) : (
                           <RepInputs
                             reps={s.reps}
+                            onRemove={() => askRemoveRep('standard', i)}
                             onChange={(reps) => update({ ...d, standards: d.standards.map((v, j) => (i === j ? { ...v, reps } : v)) })}
                           />
                         )}
@@ -570,9 +639,9 @@ export function BradfordEditor({ id }: { id: string }) {
                           aria-label={`표준 ${s.conc} µg/mL 삭제`}
                           title="표준 삭제"
                           disabled={d.standards.length <= 1}
-                          onClick={() => update(removePlateRow(d, 'standard', i))}
+                          onClick={() => askRemoveRow('standard', i)}
                         >
-                          <X size={13} />
+                          <Trash2 size={13} aria-hidden />
                         </button>
                       </td>
                     </tr>
@@ -637,10 +706,10 @@ export function BradfordEditor({ id }: { id: string }) {
       >
         {d.samples.length ? (
           <div className="overflow-x-auto">
-            <table className="pr-table">
+            <table className="pr-table bf-identity-table" aria-label="시료 농도 결과">
               <thead>
                 <tr>
-                  <th>시료</th>
+                  <th scope="col">시료</th>
                   <th>희석배수</th>
                   {showCulture && <th>연결 배양</th>}
                   <th>{plate ? 'well · 흡광도' : '반복 흡광도'}</th>
@@ -657,7 +726,7 @@ export function BradfordEditor({ id }: { id: string }) {
                   const r = result.samples[i];
                   return (
                     <tr key={i}>
-                      <td>
+                      <th scope="row">
                         <span className="flex items-center gap-2">
                           <i className="bf-dot" style={{ '--sample-hue': sampleHue(i) } as CSSProperties} aria-hidden />
                           <input
@@ -667,18 +736,17 @@ export function BradfordEditor({ id }: { id: string }) {
                             onChange={(e) => update({ ...d, samples: d.samples.map((v, j) => (i === j ? { ...v, name: e.target.value } : v)) })}
                           />
                         </span>
-                      </td>
+                      </th>
                       <td>
-                        <input
-                          aria-label={`${s.name} 희석배수`}
-                          type="number"
-                          min="0"
+                        <DraftNumber
+                          aria-label={`${s.name || `시료 ${i + 1}`} 희석배수`}
                           step="any"
                           className={`${inputCls} w-[68px]`}
                           value={s.dilution}
-                          onChange={(e) =>
-                            update({ ...d, samples: d.samples.map((v, j) => (i === j ? { ...v, dilution: Number(e.target.value) } : v)) })
-                          }
+                          validate={(value) => value !== null && value > 0 ? undefined : '0보다 큰 값을 입력하세요'}
+                          onCommit={(value) => {
+                            if (value !== null) update({ ...d, samples: d.samples.map((v, j) => i === j ? { ...v, dilution: value } : v) });
+                          }}
                         />
                       </td>
                       {showCulture && (
@@ -707,6 +775,7 @@ export function BradfordEditor({ id }: { id: string }) {
                         ) : (
                           <RepInputs
                             reps={s.reps}
+                            onRemove={() => askRemoveRep('sample', i)}
                             onChange={(reps) => update({ ...d, samples: d.samples.map((v, j) => (i === j ? { ...v, reps } : v)) })}
                           />
                         )}
@@ -718,6 +787,7 @@ export function BradfordEditor({ id }: { id: string }) {
                         <span className="bf-result">{numberText(r.stockUgPerUl, 3)}</span>
                       </td>
                       <td>
+                        {r.stockUgPerUl === null && <p className="text-[11px] text-danger">농도 계산 불가</p>}
                         {r.flags.map((f) => (
                           <span key={f} className="mr-1 inline-block whitespace-nowrap rounded-md bg-warning-soft px-1.5 py-0.5 text-[11px] text-warning">
                             {flagLabels[f]}
@@ -727,14 +797,11 @@ export function BradfordEditor({ id }: { id: string }) {
                       <td>
                         <button
                           className={smallIconBtnCls}
-                          aria-label={`${s.name} 삭제`}
+                          aria-label={`${s.name || `시료 ${i + 1}`} 삭제`}
                           title="시료 삭제"
-                          onClick={() => {
-                            setSelected([]);
-                            update(removePlateRow(d, 'sample', i));
-                          }}
+                          onClick={() => askRemoveRow('sample', i)}
                         >
-                          <X size={13} />
+                          <Trash2 size={13} aria-hidden />
                         </button>
                       </td>
                     </tr>
@@ -753,7 +820,7 @@ export function BradfordEditor({ id }: { id: string }) {
       </StepSection>
 
       <StepSection id="bf-western" n={stepNumber('bf-western')} title="Western 로딩" hint="고른 시료의 조제량을 계산해 Western 실험으로 넘깁니다">
-        <BradfordLoading data={d} result={result} onChange={update} onCreateWestern={makeWestern} selected={selected} onSelectedChange={setSelected} />
+        <BradfordLoading data={d} handoff={handoff} onChange={update} onCreateWestern={makeWestern} onSelectedChange={setSelected} />
       </StepSection>
 
       <details className="workbench-section workbench-panel" open={!!detail.assay.protocol_id || !!d.notes || undefined}>
@@ -788,6 +855,35 @@ export function BradfordEditor({ id }: { id: string }) {
           />
         </div>
       </details>
+
+      {removal && (
+        <Dialog
+          title="삭제 확인"
+          onClose={() => setRemoval(null)}
+          dismissible={!removing}
+          footer={(close) => (
+            <>
+              <button className={btnCls} disabled={removing} onClick={close}>취소</button>
+              <button className={solidDangerBtnCls} disabled={removing} onClick={async () => {
+                setRemoving(true);
+                try {
+                  await removal.apply();
+                  close();
+                } catch (cause) {
+                  toast(cause instanceof Error ? cause.message : '삭제에 실패했습니다', { tone: 'error' });
+                } finally {
+                  setRemoving(false);
+                }
+              }}>
+                <Trash2 size={14} aria-hidden />{removing ? '삭제 중…' : '삭제'}
+              </button>
+            </>
+          )}
+        >
+          <p className="text-sm font-medium">{removal.name}</p>
+          <p className="mt-1 text-sm text-fg-muted">{removal.description}</p>
+        </Dialog>
+      )}
 
       {paste && (
         <Dialog

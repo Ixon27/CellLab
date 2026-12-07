@@ -4,7 +4,7 @@ import { RECOVERY_LABELS } from '../../../shared/culture-operations';
 import type { RecoveryStatus } from '../../../shared/culture-operations';
 import { api } from '../../api';
 import { Field, inputCls, primaryBtnCls } from '../../components/Dialog';
-import { FormError, isoFromInput, localInput } from './common';
+import { FormError, isoFromInput, localInput, RecordFooter, RecordIssue, RecordTarget, useRecordDraft, useRecordError } from './common';
 
 export function LotRecoveryPanel({ lot, onSaved }: { lot: LotDto; onSaved(): void }) {
   const [status, setStatus] = useState<RecoveryStatus | ''>(lot.recovery?.status ?? '');
@@ -14,11 +14,35 @@ export function LotRecoveryPanel({ lot, onSaved }: { lot: LotDto; onSaved(): voi
   const [plannedAt, setPlannedAt] = useState(lot.representativeThaw?.plannedAt ? localInput(lot.representativeThaw.plannedAt) : '');
   const [planNote, setPlanNote] = useState(lot.representativeThaw?.note ?? '');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { root, error, clearError, showError, validate } = useRecordError();
+  const [editing, setEditing] = useState(false);
+  const draft = useRecordDraft({ status, observedAt, note, count, plannedAt, planNote }, save, `${lot.label} · 회복 확인`, discard);
+  function discard() {
+    const fields = {
+      status: lot.recovery?.status ?? '',
+      observedAt: lot.recovery?.observedAt ? localInput(lot.recovery.observedAt) : '',
+      note: lot.recovery?.note ?? '',
+      count: String(lot.representativeThaw?.vials ?? ''),
+      plannedAt: lot.representativeThaw?.plannedAt ? localInput(lot.representativeThaw.plannedAt) : '',
+      planNote: lot.representativeThaw?.note ?? '',
+    } as const;
+    setStatus(fields.status);
+    setObservedAt(fields.observedAt);
+    setNote(fields.note);
+    setCount(fields.count);
+    setPlannedAt(fields.plannedAt);
+    setPlanNote(fields.planNote);
+    draft.markSaved(fields);
+    clearError();
+  }
   async function save() {
-    setBusy(true);
-    setError(null);
+    if (busy) return false;
+    clearError();
     try {
+      validate();
+      if (status && status !== 'unverified' && !note.trim())
+        throw new RecordIssue('회복을 실제 관찰한 내용을 입력하세요.', '[name="recovery-note"]');
+      setBusy(true);
       await api(`/api/lots/${lot.id}`, {
         method: 'PUT',
         json: {
@@ -28,9 +52,12 @@ export function LotRecoveryPanel({ lot, onSaved }: { lot: LotDto; onSaved(): voi
           recovery: status ? { status, observedAt: status === 'unverified' ? null : isoFromInput(observedAt), note } : null,
         },
       });
+      draft.markSaved();
       onSaved();
+      return true;
     } catch (e) {
-      setError((e as Error).message);
+      showError(e);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -75,30 +102,22 @@ export function LotRecoveryPanel({ lot, onSaved }: { lot: LotDto; onSaved(): voi
           {lot.representativeThaw.note || '방법·판단 기준 미등록'}
         </p>
       )}
-      <details>
-        <summary className="mb-3 cursor-pointer">해동 확인 계획·실제 회복 결과 편집</summary>
+      <details open={editing}>
+        <summary className="mb-3 cursor-pointer" onClick={(event) => {
+          event.preventDefault();
+          if (busy) return;
+          if (editing) draft.guard(() => setEditing(false));
+          else setEditing(true);
+        }}>해동 확인 계획·실제 회복 결과 편집</summary>
         <form
+          ref={root}
+          noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            void save();
+            void save().then((saved) => { if (saved) setEditing(false); });
           }}
         >
-          <Field label="대표 해동 바이알 수 (비우면 계획 제거)">
-            <input
-              type="number"
-              min="1"
-              max={lot.vialsInitial}
-              className={inputCls}
-              value={count}
-              onChange={(e) => setCount(e.target.value)}
-            />
-          </Field>
-          <Field label="대표 해동 예정 일시">
-            <input type="datetime-local" className={inputCls} value={plannedAt} onChange={(e) => setPlannedAt(e.target.value)} />
-          </Field>
-          <Field label="해동 확인 방법·판단 기준">
-            <textarea className={inputCls} maxLength={1000} value={planNote} onChange={(e) => setPlanNote(e.target.value)} />
-          </Field>
+          <RecordTarget name={lot.label} />
           <Field label="실제 회복 상태">
             <select className={inputCls} value={status} onChange={(e) => setStatus(e.target.value as RecoveryStatus | '')}>
               <option value="">미기록 (상태 제거)</option>
@@ -122,6 +141,7 @@ export function LotRecoveryPanel({ lot, onSaved }: { lot: LotDto; onSaved(): voi
           )}
           <Field label="회복 관찰 내용">
             <textarea
+              name="recovery-note"
               required={!!status && status !== 'unverified'}
               className={inputCls}
               maxLength={2000}
@@ -129,14 +149,32 @@ export function LotRecoveryPanel({ lot, onSaved }: { lot: LotDto; onSaved(): voi
               onChange={(e) => setNote(e.target.value)}
             />
           </Field>
+          <Field label="대표 해동 바이알 수 (비우면 계획 제거)">
+            <input
+              type="number"
+              min="1"
+              max={lot.vialsInitial}
+              className={inputCls}
+              value={count}
+              onChange={(e) => setCount(e.target.value)}
+            />
+          </Field>
+          <Field label="대표 해동 예정 일시">
+            <input type="datetime-local" className={inputCls} value={plannedAt} onChange={(e) => setPlannedAt(e.target.value)} />
+          </Field>
+          <Field label="해동 확인 방법·판단 기준">
+            <textarea className={inputCls} maxLength={1000} value={planNote} onChange={(e) => setPlanNote(e.target.value)} />
+          </Field>
           <p className="mb-3 text-fg-muted">
             계획·결과 입력만으로 바이알 재고를 차감하지 않습니다. 실제 사용은 해동 작업으로 기록하세요. 확인 상태는 입력자의 관찰이며 앱의
             검증이 아닙니다.
           </p>
           <FormError>{error}</FormError>
-          <button disabled={busy} className={primaryBtnCls}>
-            {busy ? '저장 중…' : '해동 계획·회복 결과 저장'}
-          </button>
+          <div className="record-form-actions">
+            <RecordFooter busy={busy} onCancel={() => setEditing(false)}>
+              <button disabled={busy} className={primaryBtnCls}>{busy ? '저장 중…' : '해동 계획·회복 결과 저장'}</button>
+            </RecordFooter>
+          </div>
         </form>
       </details>
     </section>

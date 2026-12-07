@@ -6,9 +6,8 @@ import { api } from '../../api';
 import { Field, inputCls, primaryBtnCls } from '../../components/Dialog';
 import { MediumProductPicker } from '../../components/MediumProductPicker';
 import { executionProfile } from '../culture-plan-state';
-import { composeOperationNote, FieldRow, FormError, isoFromInput, localInput, PlanRecordSection } from './common';
-import type { ProtocolRunEdit } from '../../../shared/protocol-run';
-import { initialRunEdit, ProtocolRunSection } from '../ProtocolRun';
+import { composeOperationNote, FieldRow, FormError, isoFromInput, localInput, PlanRecordSection, RecordFooter, RecordGuide, RecordIssue, RecordTarget, useRecordDraft, useRecordError } from './common';
+import { ProtocolRunSection, useProtocolRunDraft } from '../ProtocolRun';
 
 export interface OperationProps {
   line: CellLineDto;
@@ -19,9 +18,12 @@ export interface OperationProps {
   /** Cells per vial recorded on the stock this culture descends from; prefills freezing. */
   defaultCellsPerVial?: number | null;
   onSaved(): void;
+  onComplete?(): void;
+  onCancel?(): void;
+  onDiscard?(): void;
 }
 
-export function FeedForm({ line, culture, profiles, initialAt, initialLog, onSaved }: OperationProps) {
+export function FeedForm({ line, culture, profiles, initialAt, initialLog, onSaved, onComplete, onCancel, onDiscard }: OperationProps) {
   const old = initialLog?.feed;
   const [at, setAt] = useState(() => localInput(initialLog?.at ?? initialAt ?? Date.now()));
   const [mode, setMode] = useState<FeedMode | ''>(old && old.mode !== 'unspecified' ? old.mode : '');
@@ -32,18 +34,28 @@ export function FeedForm({ line, culture, profiles, initialAt, initialLog, onSav
   const [productLabel, setProductLabel] = useState('');
   const [note, setNote] = useState(initialLog?.note ?? '');
   const [records, setRecords] = useState<Record<string, string>>({});
-  const [protocolRun, setProtocolRun] = useState<ProtocolRunEdit>(() => initialRunEdit(initialLog?.protocolRun));
+  const protocol = useProtocolRunDraft(initialLog?.protocolRun);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { root, error, clearError, showError, validate } = useRecordError();
+  const draft = useRecordDraft({ at, mode, removed, added, medium, productId, note, records }, save, `${culture.label} · 배지 작업`, onDiscard, protocol.dirty);
   const profile = executionProfile(profiles, culture).profile;
   async function save() {
-    setBusy(true);
-    setError(null);
+    if (busy) return false;
+    clearError();
     try {
-      const feed = validateFeedInput(
-        { mode, removedMl: mode === 'addition' ? 0 : removed, addedMl: added, mediumLabel: medium, mediumProductId: productId },
-        initialLog ? null : (culture.vesselUse?.mediumMl ?? null),
-      );
+      validate();
+      if (!medium.trim()) throw new RecordIssue('사용한 배지 이름을 입력하세요.', '[name="medium"]');
+      setBusy(true);
+      const feed = (() => {
+        try {
+          return validateFeedInput(
+            { mode, removedMl: mode === 'addition' ? 0 : removed, addedMl: added, mediumLabel: medium, mediumProductId: productId },
+            initialLog ? null : (culture.vesselUse?.mediumMl ?? null),
+          );
+        } catch (e) {
+          throw new RecordIssue((e as Error).message, mode === 'addition' ? '[name="added"]' : '[name="removed"]');
+        }
+      })();
       await api(initialLog ? `/api/logs/${initialLog.id}` : `/api/cultures/${culture.id}/logs`, {
         method: initialLog ? 'PUT' : 'POST',
         json: {
@@ -51,37 +63,42 @@ export function FeedForm({ line, culture, profiles, initialAt, initialLog, onSav
           at: isoFromInput(at),
           feed,
           note: initialLog ? note : composeOperationNote(note, profile, 'feed', records),
-          protocolRun,
+          protocolRun: protocol.value,
         },
       });
+      draft.markSaved();
+      protocol.markSaved();
       onSaved();
+      return true;
     } catch (e) {
-      setError((e as Error).message);
+      showError(e);
+      return false;
     } finally {
       setBusy(false);
     }
   }
+  const protocolSection = (
+    <ProtocolRunSection
+      line={line}
+      profile={profile}
+      folder="feed"
+      value={protocol.value}
+      onChange={protocol.onChange}
+      onDefault={protocol.onDefault}
+      saved={initialLog ? initialLog.protocolRun : undefined}
+    />
+  );
   return (
     <form
+      ref={root}
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        void save();
+        void save().then((saved) => { if (saved) onComplete?.(); });
       }}
     >
-      <p className="mb-3 rounded-lg bg-sunken p-3 text-sm">
-        세포는 같은 용기에 그대로 두고 배지만 바꿉니다. 계대수(P{culture.passage})는 올라가지 않습니다.
-      </p>
-      {!initialLog && (
-        <PlanRecordSection profiles={profiles} culture={culture} stage="feed" lineId={line.id} records={records} onRecords={setRecords} />
-      )}
-      <ProtocolRunSection
-        line={line}
-        profile={profile}
-        folder="feed"
-        value={protocolRun}
-        onChange={setProtocolRun}
-        saved={initialLog ? initialLog.protocolRun : undefined}
-      />
+      <RecordTarget name={culture.label} />
+      <fieldset disabled={busy} className="contents">
       {old?.mode === 'unspecified' && (
         <p className="mb-3 text-xs text-warning">이전 기록에는 교체 방식·부피가 없습니다. 실제 수행 내용을 아는 경우에만 보완하세요.</p>
       )}
@@ -99,6 +116,36 @@ export function FeedForm({ line, culture, profiles, initialAt, initialLog, onSav
         </select>
       </Field>
       {mode && <p className="mb-3 text-xs text-fg-muted">{FEED_MODE_HELP[mode]}</p>}
+      <Field label="사용한 완전배지 이름·조성">
+        <input name="medium" required className={inputCls} maxLength={200} value={medium} onChange={(e) => setMedium(e.target.value)} />
+      </Field>
+      <FieldRow>
+        <Field label="제거한 배지 (mL)">
+          <input
+            name="removed"
+            required
+            type="number"
+            step="any"
+            min={mode === 'addition' ? 0 : 0.000001}
+            disabled={mode === 'addition'}
+            className={inputCls}
+            value={mode === 'addition' ? '0' : removed}
+            onChange={(e) => setRemoved(e.target.value)}
+          />
+        </Field>
+        <Field label="추가한 새 배지 (mL)">
+          <input
+            name="added"
+            required
+            type="number"
+            min="0.000001"
+            step="any"
+            className={inputCls}
+            value={added}
+            onChange={(e) => setAdded(e.target.value)}
+          />
+        </Field>
+      </FieldRow>
       <Field label="기본 배지 제품 연결 (선택)">
         <MediumProductPicker
           label={productLabel}
@@ -112,41 +159,23 @@ export function FeedForm({ line, culture, profiles, initialAt, initialLog, onSav
           }}
         />
       </Field>
-      <Field label="사용한 완전배지 이름·조성">
-        <input required className={inputCls} maxLength={200} value={medium} onChange={(e) => setMedium(e.target.value)} />
-      </Field>
-      <FieldRow>
-        <Field label="제거한 배지 (mL)">
-          <input
-            required
-            type="number"
-            step="any"
-            min={mode === 'addition' ? 0 : 0.000001}
-            disabled={mode === 'addition'}
-            className={inputCls}
-            value={mode === 'addition' ? '0' : removed}
-            onChange={(e) => setRemoved(e.target.value)}
-          />
-        </Field>
-        <Field label="추가한 새 배지 (mL)">
-          <input
-            required
-            type="number"
-            min="0.000001"
-            step="any"
-            className={inputCls}
-            value={added}
-            onChange={(e) => setAdded(e.target.value)}
-          />
-        </Field>
-      </FieldRow>
       <Field label="메모">
         <textarea className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
+      {initialLog ? (
+        <RecordGuide changes={protocol.changes}>{protocolSection}</RecordGuide>
+      ) : (
+        <PlanRecordSection profiles={profiles} culture={culture} stage="feed" lineId={line.id} records={records} onRecords={setRecords} changes={protocol.changes}>
+          {protocolSection}
+        </PlanRecordSection>
+      )}
+      </fieldset>
       <FormError>{error}</FormError>
-      <button className={primaryBtnCls} disabled={busy}>
-        {busy ? '저장 중…' : '배지 작업 저장'}
-      </button>
+      <div className="record-form-actions">
+        <RecordFooter busy={busy} onCancel={onCancel}>
+          <button className={primaryBtnCls} disabled={busy}>{busy ? '저장 중…' : '배지 작업 저장'}</button>
+        </RecordFooter>
+      </div>
     </form>
   );
 }

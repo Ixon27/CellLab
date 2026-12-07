@@ -43,6 +43,40 @@ describe('프로토콜 라이브러리 API', () => {
     expect((await app.request('/api/protocols/western-lab-notes', { method: 'DELETE' })).status).toBe(400);
   });
 
+  it('제목과 본문을 문자 그대로 검색하고 분류와 공유 범위를 함께 적용한다', async () => {
+    const make = async (title: string, category: string, bodyMd: string) => {
+      const response = await app.request('/api/protocols', json('POST', { title, category, bodyMd }));
+      expect(response.status).toBe(201);
+      return (await response.json()) as Protocol;
+    };
+    const fromTitle = await make('검색표시%_Asset', 'protein', '메모');
+    const fromBody = await make('보관 문서', 'protein', '본문에 있는 검색표시%_Asset');
+    const wrongCategory = await make('검색표시%_Asset의 다른 분류', 'other', '');
+    await make('검색표시아무문자Asset', 'protein', '');
+    const at = now();
+    db.prepare('INSERT INTO cell_lines(id,name,growth_mode,created_at,updated_at) VALUES(?,?,?,?,?)')
+      .run('protocol-search-line', '검색 테스트', 'adherent', at, at);
+    const copyResponse = await app.request('/api/cell-lines/protocol-search-line/protocols',
+      json('POST', { folder: 'general', sourceProtocolId: fromBody.id, title: '세포주용 검색 문서' }));
+    expect(copyResponse.status).toBe(201);
+    const copy = (await copyResponse.json()) as Protocol;
+    const search = async (category?: string, includeCell = false) => {
+      const params = new URLSearchParams({ q: '  검색표시%_asset  ' });
+      if (category) params.set('category', category);
+      if (includeCell) params.set('includeCell', '1');
+      const response = await app.request(`/api/protocols?${params}`);
+      expect(response.status).toBe(200);
+      const rows = (await response.json()) as Array<Pick<Protocol, 'id'> & { body_md?: string }>;
+      expect(rows.every(row => row.body_md === undefined)).toBe(true);
+      return rows.map(row => row.id).sort();
+    };
+    expect(await search()).toEqual([fromTitle.id, fromBody.id, wrongCategory.id].sort());
+    expect(await search('protein')).toEqual([fromTitle.id, fromBody.id].sort());
+    expect(await search('bradford')).toEqual([]);
+    expect(await search('culture_sop')).toEqual([]);
+    expect(await search('culture_sop', true)).toEqual([copy.id]);
+  });
+
   it('본문 변경 전 버전을 보관하고 복원 시 현재 본문도 보관한다', async () => {
     const response = await app.request(
       '/api/protocols',

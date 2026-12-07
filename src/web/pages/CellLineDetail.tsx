@@ -8,8 +8,9 @@ import { Dialog, btnCls, dangerBtnCls, primaryBtnCls, solidDangerBtnCls, inputCl
 import { useToast } from '../components/Toast';
 import { LoadError } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
+import { requestEditTransition, usePendingEdit } from '../state/edit-transition';
 import { CellLineInfoForm } from '../cells/CellLineInfoForm';
-import type { LineForm } from '../cells/CellLineInfoForm';
+import { cellLinePayload, createCellLineDraft, hasCellLineChanges, type CellLineDraft } from '../cells/cell-line-draft';
 import { CellLineInfoSummary, CellLineSourceLink } from '../cells/CellLineInfoSummary';
 import { ProfileEditor } from '../cells/ProfileEditor';
 import { LineageView } from '../cells/LineageView';
@@ -35,22 +36,14 @@ function selectedTab(params: URLSearchParams): Tab {
   return tabs.find(([key]) => key === tab)?.[0] ?? 'lineage';
 }
 
-function infoValues({
-  name, species, tissue, disease, category, sex, growthMode, sourceBank, catalogNo, providerUrl, providers,
-  doublingTime, caution, biosafety, maxPassage, stockCellsPerMl, passageCellsPerCm2, tags, notes, synonyms, cellosaurusAc,
-}: LineForm): LineForm {
-  return {
-    name, species, tissue, disease, category, sex, growthMode, sourceBank, catalogNo, providerUrl, providers,
-    doublingTime, caution, biosafety, maxPassage, stockCellsPerMl, passageCellsPerCm2, tags, notes, synonyms, cellosaurusAc,
-  };
-}
-
 export function CellLineDetail({ id }: { id: string }) {
   const routeId = encodeURIComponent(id);
   const detailPath = `/cells/${routeId}`;
   const path = `/api/cell-lines/${routeId}`;
   const { data, error, loading, reload } = useApiResource<CellLineDetailDto>(path);
-  const [draft, setDraft] = useState<LineForm | null>(null);
+  const [draft, setDraft] = useState<CellLineDraft | null>(null);
+  const [nameError, setNameError] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [savedLine, setSavedLine] = useState<{ line: CellLineDto; previous: CellLineDto | undefined } | null>(null);
   // Show the mutation response immediately, even if it shares a timestamp with the old snapshot.
   const detail = useMemo(() => {
@@ -83,6 +76,8 @@ export function CellLineDetail({ id }: { id: string }) {
   useLayoutEffect(() => {
     if (tab === 'info') return;
     setDraft(null);
+    setNameError(false);
+    setSaveError(null);
     setDeleting(false);
   }, [tab]);
   const q = params.get('q');
@@ -107,23 +102,49 @@ export function CellLineDetail({ id }: { id: string }) {
     ),
     [selectTab],
   );
-  async function save(form: LineForm) {
-    if (pending.current || !isCurrent()) return;
+  function discard() {
+    setDraft(null);
+    setNameError(false);
+    setSaveError(null);
+  }
+  async function save(): Promise<boolean> {
+    if (!draft || pending.current || !isCurrent()) return false;
+    const form = cellLinePayload(draft);
+    if (!form) {
+      setNameError(true);
+      return false;
+    }
     pending.current = 'save';
     setBusy('save');
+    setSaveError(null);
     try {
       const saved = await api<CellLineDto>(path, { method: 'PUT', json: form });
-      if (!isCurrent()) return;
-      setSavedLine({ line: saved, previous: data?.line });
-      setDraft((current) => current === draft ? null : current);
-      reload();
-      toast('세포주 정보를 저장했습니다');
+      if (isCurrent()) {
+        setSavedLine({ line: saved, previous: data?.line });
+        setDraft(current => current === draft ? null : current);
+        reload();
+        toast('세포주 정보를 저장했습니다');
+      }
+      return true;
     } catch (e) {
-      if (isCurrent()) toast(String(e), { tone: 'error' });
+      if (isCurrent()) setSaveError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       pending.current = null;
       if (active.current) setBusy(null);
     }
+  }
+  const guard = usePendingEdit({
+    dirty: draft !== null && hasCellLineChanges(draft),
+    label: '세포주 정보',
+    save,
+    discard,
+  });
+  function cancelEdit() {
+    guard(() => {
+      discard();
+      infoHeading.current?.focus({ preventScroll: true });
+    });
   }
   async function remove() {
     if (pending.current || !isCurrent() || !detail || confirm !== detail.line.name) return;
@@ -204,13 +225,26 @@ export function CellLineDetail({ id }: { id: string }) {
       </div>
       <nav className="cell-detail-tabs" aria-label="세포주 보기">
         {tabs.map(([key, label]) => (
-          <button key={key} aria-current={tab === key ? 'page' : undefined} onClick={() => { if (tab !== key) selectTab(key); }}>
+          <button
+            key={key}
+            type="button"
+            aria-current={tab === key ? 'page' : undefined}
+            onClick={() => { if (tab !== key) requestEditTransition(() => selectTab(key)); }}
+          >
             {label}
           </button>
         ))}
       </nav>
       {tab === 'info' && (
-        <section aria-labelledby="cell-line-info-title" className="grid gap-4">
+        <section
+          aria-labelledby="cell-line-info-title"
+          className="grid gap-4"
+          onKeyDown={event => {
+            if (!draft || busy || event.key !== 'Escape' || event.defaultPrevented || event.repeat) return;
+            event.preventDefault();
+            cancelEdit();
+          }}
+        >
           <header className="flex items-center justify-between gap-2">
             <h2 id="cell-line-info-title" ref={infoHeading} tabIndex={-1} className="text-base font-semibold">
               {draft ? '세포주 정보 편집' : '세포주 정보'}
@@ -222,7 +256,7 @@ export function CellLineDetail({ id }: { id: string }) {
                 disabled={busy !== null}
                 onClick={() => {
                   infoHeading.current?.focus();
-                  setDraft(infoValues(detail.line));
+                  setDraft(createCellLineDraft(detail.line));
                 }}
               >
                 편집
@@ -232,16 +266,20 @@ export function CellLineDetail({ id }: { id: string }) {
           {draft ? (
             <>
               <fieldset disabled={busy !== null} className="min-w-0">
-                <CellLineInfoForm value={draft} onChange={setDraft} />
+                <CellLineInfoForm value={draft.value} nameError={nameError} onChange={value => {
+                  if (value.name !== draft.value.name) setNameError(false);
+                  setSaveError(null);
+                  setDraft({ ...draft, value });
+                }} />
               </fieldset>
+              {saveError && <p role="alert" className="text-sm text-danger">{saveError}</p>}
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   className={primaryBtnCls}
                   disabled={busy !== null}
-                  onClick={() => {
-                    infoHeading.current?.focus();
-                    void save(draft);
+                  onClick={async () => {
+                    if (await save()) infoHeading.current?.focus({ preventScroll: true });
                   }}
                 >
                   {busy === 'save' ? '저장 중…' : '저장'}
@@ -250,14 +288,11 @@ export function CellLineDetail({ id }: { id: string }) {
                   type="button"
                   className={btnCls}
                   disabled={busy !== null}
-                  onClick={() => {
-                    infoHeading.current?.focus();
-                    setDraft(null);
-                  }}
+                  onClick={cancelEdit}
                 >
                   취소
                 </button>
-                <CellLineSourceLink url={draft.providerUrl} action />
+                <CellLineSourceLink url={draft.value.providerUrl} action />
               </div>
               <details className="rounded-xl border border-line p-4">
                 <summary className="cursor-pointer text-sm font-medium">세포주 관리</summary>

@@ -12,6 +12,8 @@ import { useJob } from '../state/useJob';
 import { useApiResource } from '../state/useApiResource';
 import { LoadError } from '../components/Workbench';
 import { ComparisonTable, SOURCE_STATUS_LABELS } from './ComparisonTable';
+import { sourceDisplayName } from './SourceRefDetails';
+import { requestEditTransition } from '../state/edit-transition';
 interface SearchResult {
   query: string;
   bankFilter: string | null;
@@ -28,26 +30,30 @@ const BANKS: Record<string, true> = { ATCC: true, KCLB: true, DSMZ: true, ECACC:
 
 function SavedReport({ id, onProfileCreated }: { id: string; onProfileCreated(id: string): void }) {
   const { data: report, error, reload } = useApiResource<LiteratureReport>(`/api/literature/${id}`);
-  if (error) return <LoadError message={error} onRetry={reload} />;
-  if (!report) return <p role="status" className="text-sm text-fg-muted">보고서를 불러오는 중…</p>;
+  if (!report) return error ? <LoadError message={error} onRetry={reload} />
+    : <p role="status" className="text-sm text-fg-muted">보고서를 불러오는 중…</p>;
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
+      {error && <LoadError message={error} onRetry={reload} />}
       <section aria-label="보고서 출처" className="workbench-panel overflow-hidden">
         <h3 className="border-b border-line px-4 py-2.5 text-[13px] font-semibold">출처 <span className="ml-1 font-normal text-fg-muted">{report.sources.length}</span></h3>
         {report.sources.length ? <ul className="divide-y divide-line">
-          {report.sources.map(s => (
-            <li key={s.key} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]">
-              <span className="text-xs text-fg-muted">{s.kind === 'paper' ? '논문' : '분양처'}{s.year ? ` · ${s.year}` : ''}</span>
-              <div className="min-w-0 flex-1 basis-40 break-words">
-                {/^https?:\/\//i.test(s.url)
-                  ? <a className="text-accent hover:underline" href={s.url} target="_blank" rel="noreferrer" aria-label={`${s.label} 원문 열기`}>
-                      {s.label} <ArrowUpRight size={13} aria-hidden className="inline" />
-                    </a>
-                  : s.label}
-              </div>
-              <span className="text-xs text-fg-muted">{SOURCE_STATUS_LABELS[s.status]}</span>
-            </li>
-          ))}
+          {report.sources.map((s, index) => {
+            const name = sourceDisplayName(s.label, { ...s, index });
+            return (
+              <li key={s.key} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2.5 text-[13px]">
+                <span className="text-xs text-fg-muted">{s.kind === 'paper' ? '논문' : '분양처'}{s.year ? ` · ${s.year}` : ''}</span>
+                <div className="min-w-0 flex-1 basis-40 break-words">
+                  {/^https?:\/\//i.test(s.url)
+                    ? <a className="text-accent hover:underline" href={s.url} target="_blank" rel="noreferrer" aria-label={`${name} 원문 열기`}>
+                        {name} <ArrowUpRight size={13} aria-hidden className="inline" />
+                      </a>
+                    : name}
+                </div>
+                <span className="text-xs text-fg-muted">{SOURCE_STATUS_LABELS[s.status]}</span>
+              </li>
+            );
+          })}
         </ul> : <p className="px-4 py-3 text-sm text-fg-muted">저장된 출처가 없습니다.</p>}
       </section>
       <ComparisonTable report={report} onProfileCreated={onProfileCreated} />
@@ -67,11 +73,21 @@ export function LiteraturePanel({ line, onProfileCreated }: { line: CellLineDto;
   const [searching, setSearching] = useState(false);
   const [starting, setStarting] = useState(false);
   const { data: reports, error, reload } = useApiResource<ReportSummary[]>(`/api/cell-lines/${line.id}/literature`);
-  const [pickedReport, setPickedReport] = useState('');
+  const [pickedReport, setPickedReport] = useState<ReportSummary>();
   const [composing, setComposing] = useState(false);
+  const [newReportAfter, setNewReportAfter] = useState<string>();
   const latest = reports?.[0];
-  const current = (pickedReport && reports?.find(row => row.id === pickedReport)) || latest;
-  const showComposer = reports !== null && (!latest || composing);
+  const current = reports?.find((row) => row.id === pickedReport?.id) ?? pickedReport ?? latest;
+  const showComposer = reports !== null && (!current || composing);
+  useEffect(() => {
+    if (latest && newReportAfter !== undefined && latest.id !== newReportAfter) {
+      setPickedReport(latest);
+      setNewReportAfter(undefined);
+      setComposing(false);
+    } else if (latest && !pickedReport) {
+      setPickedReport(latest);
+    }
+  }, [latest, newReportAfter, pickedReport]);
   useEffect(() => {
     setProviderUrl(line.providerUrl ?? '');
     setProviderText('');
@@ -81,8 +97,7 @@ export function LiteraturePanel({ line, onProfileCreated }: { line: CellLineDto;
   }, [line.id, line.providerUrl, bankAvailable]);
   const job = useJob(line.id, 'literature', { onFinish: finished => {
     if (finished.status === 'done') {
-      setPickedReport('');
-      setComposing(false);
+      if (showComposer) setNewReportAfter(latest?.id ?? '');
       reload();
     }
   } });
@@ -235,26 +250,34 @@ export function LiteraturePanel({ line, onProfileCreated }: { line: CellLineDto;
         >
           선택한 자료에서 조건 추출
         </button>
+        {job.running || starting ? <p role="status" className="text-xs text-fg-muted">진행 중인 분석이 완료되면 다시 시작할 수 있습니다.</p>
+          : !selected.length && !providerUrl.trim() && !providerText.trim() &&
+            <p className="text-xs text-fg-muted">논문을 선택하거나 분양처 자료를 입력하면 분석할 수 있습니다.</p>}
       </section>
     </div>
   );
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-[17px] font-semibold">{!reports ? '문헌·분양처 비교' : showComposer ? '자료 선택' : current === latest ? '최근 보고서' : '이전 보고서'}</h2>
+          <h2 className="text-[17px] font-semibold">{!reports ? '문헌·분양처 비교' : showComposer ? '자료 선택' : current?.id === latest?.id ? '최근 보고서' : '이전 보고서'}</h2>
           {current && !showComposer && <p className="mt-0.5 text-xs text-fg-muted">
             {reports?.length === 1 && <><time dateTime={current.createdAt}>{new Date(current.createdAt).toLocaleString('ko-KR')}</time> · </>}
             자료 {current.sourceCount}개 중 {current.okCount}개 분석 완료
           </p>}
         </div>
-        {latest && <div className="flex flex-wrap items-center gap-2">
-          {!showComposer && reports && reports.length > 1 && <select aria-label="보고서 선택" className={`${inputCls} w-auto max-w-full`}
-            value={current?.id} onChange={e => setPickedReport(e.target.value)}>
-            {reports.map(r => <option key={r.id} value={r.id}>{new Date(r.createdAt).toLocaleString('ko-KR')}{r.id === latest.id ? ' · 최근' : ''}</option>)}
-          </select>}
+        {(latest || current) && <div className="flex flex-wrap items-center gap-2">
+          {!showComposer && reports && (reports.length > 1 || (current && !reports.some((r) => r.id === current.id))) &&
+            <select aria-label="보고서 선택" className={`${inputCls} w-auto max-w-full`}
+              value={current?.id} onChange={(e) => {
+                const next = reports.find((r) => r.id === e.target.value);
+                if (next && next.id !== current?.id) requestEditTransition(() => setPickedReport(next));
+              }}>
+              {current && !reports.some((r) => r.id === current.id) && <option value={current.id}>현재 보고서 (목록에 없음)</option>}
+              {reports.map((r) => <option key={r.id} value={r.id}>{new Date(r.createdAt).toLocaleString('ko-KR')}{r.id === latest?.id ? ' · 최근' : ''}</option>)}
+            </select>}
           <button type="button" className={btnCls} aria-controls="cell-comparison-composer" aria-expanded={showComposer}
-            onClick={() => setComposing(!showComposer)}>
+            onClick={() => requestEditTransition(() => { setNewReportAfter(undefined); setComposing(!showComposer); })}>
             {showComposer ? <><ArrowLeft size={14} aria-hidden /> 보고서로 돌아가기</> : <><Plus size={14} aria-hidden /> 새 비교</>}
           </button>
         </div>}

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { MEDIUM_KIND_LABELS, MEDIUM_PRODUCT_KINDS, type MediumProduct, type MediumProductInput, type MediumProductKind } from '../../shared/lab-products';
 import { api } from '../api';
 import { Dialog, Field, btnCls, dangerBtnCls, inputCls, primaryBtnCls } from '../components/Dialog';
+import { usePendingEdit } from '../state/edit-transition';
 import { invalidateLabProducts } from '../state/lab-products';
 
 const UNIT_SUGGESTIONS = ['U/mL', 'µg/mL', 'mg/mL', 'ng/mL', 'mM', 'µM', '%', 'x'];
@@ -37,11 +38,13 @@ export function MediumProductDialog({
   const [url, setUrl] = useState(initial?.url ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pending = useRef<Promise<boolean> | null>(null);
 
   const patch = (index: number, change: Partial<IngredientDraft>) =>
     setIngredients((list) => list.map((item, i) => (i === index ? { ...item, ...change } : item)));
 
-  const save = async () => {
+  const save = () => {
+    if (pending.current) return pending.current;
     const body: MediumProductInput = {
       kind,
       label,
@@ -56,25 +59,43 @@ export function MediumProductDialog({
     };
     setBusy(true);
     setError(null);
-    try {
-      const saved = await api<MediumProduct>(initial ? `/api/lab-products/media/${initial.id}` : '/api/lab-products/media', {
-        method: initial ? 'PUT' : 'POST',
-        json: body,
-      });
+    const request = api<MediumProduct>(initial ? `/api/lab-products/media/${initial.id}` : '/api/lab-products/media', {
+      method: initial ? 'PUT' : 'POST',
+      json: body,
+    }).then((saved) => {
       invalidateLabProducts();
       onSaved(saved);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
+      return true;
+    }, (e: Error) => {
+      setError(e.message);
+      return false;
+    }).finally(() => {
+      pending.current = null;
       setBusy(false);
-    }
+    });
+    pending.current = request;
+    return request;
   };
+
+  const dirty =
+    kind !== (initial?.kind ?? defaultKind) || label !== (initial?.label ?? '') ||
+    manufacturer !== (initial?.manufacturer ?? '') || catalogNo !== (initial?.catalogNo ?? '') ||
+    lotNo !== (initial?.lotNo ?? '') || confirmed !== (initial?.ingredientsConfirmed ?? false) ||
+    (kind === 'freezing_medium' && strength !== String(initial?.strengthX ?? 1)) ||
+    sourceLabel !== (initial?.sourceLabel ?? '') || url !== (initial?.url ?? '') ||
+    ingredients.length !== (initial?.ingredients.length ?? 0) || ingredients.some((item, i) => {
+      const before = initial?.ingredients[i];
+      return !before || item.label !== before.label || item.value !== String(before.value) || item.unit !== before.unit;
+    });
+  const guard = usePendingEdit({ dirty, save, discard: onClose, label: '배지·시약 제품' });
 
   return (
     <Dialog
       title={initial ? '배지·시약 제품 수정' : '배지·시약 제품 등록'}
       width={680}
       onClose={onClose}
+      onRequestClose={guard}
+      dismissible={!busy}
       footer={(close) => (
         <>
           <button className={btnCls} onClick={close}>
@@ -86,7 +107,7 @@ export function MediumProductDialog({
         </>
       )}
     >
-      <div className="grid gap-x-4 sm:grid-cols-2">
+      <fieldset disabled={busy} className="grid min-w-0 gap-x-4 sm:grid-cols-2">
         <Field label="분류">
           <select className={inputCls} aria-label="분류" value={kind} onChange={(e) => setKind(e.target.value as MediumProductKind)}>
             {MEDIUM_PRODUCT_KINDS.map((k) => (
@@ -128,8 +149,8 @@ export function MediumProductDialog({
         <Field label="출처 URL">
           <input className={inputCls} aria-label="출처 URL" maxLength={2000} placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} />
         </Field>
-      </div>
-      <fieldset className="mt-1 grid gap-2 rounded-lg border border-line p-3">
+      </fieldset>
+      <fieldset disabled={busy} className="mt-1 grid gap-2 rounded-lg border border-line p-3">
         <legend className="px-1 text-[12.5px] font-medium text-fg">Stock 성분 농도</legend>
         <datalist id="ingredient-units">
           {UNIT_SUGGESTIONS.map((u) => (

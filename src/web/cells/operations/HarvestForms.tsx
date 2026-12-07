@@ -13,7 +13,6 @@ import {
 } from '../../../shared/culture-operations';
 import { vesselArea } from '../../../shared/lab-products';
 import type { CultureVesselUse, VesselProduct } from '../../../shared/lab-products';
-import type { ProtocolRunEdit } from '../../../shared/protocol-run';
 import { performedFields } from '../../../shared/sop';
 import { api } from '../../api';
 import { CellCountCalculator } from '../../components/CellCountCalculator';
@@ -29,8 +28,8 @@ import { Field, inputCls, primaryBtnCls, smallBtnCls, smallPrimaryBtnCls } from 
 import { VesselChangeCalculator } from '../../components/VesselChangeCalculator';
 import { VesselUsePicker } from '../../components/VesselUsePicker';
 import { executionProfile } from '../culture-plan-state';
-import { ProtocolRunSection } from '../ProtocolRun';
-import { composeOperationNote, FieldRow, FormError, isoFromInput, localInput, optionalNumber, PlanRecordSection } from './common';
+import { ProtocolRunSection, useProtocolRunDraft } from '../ProtocolRun';
+import { composeOperationNote, FieldRow, FormError, isoFromInput, localInput, optionalNumber, PlanRecordSection, RecordFooter, RecordIssue, RecordTarget, useRecordDraft, useRecordError } from './common';
 import { freezeRequest, FreezeStockFields, initialFreezeDraft, planFreeze, stockMediumText, type FreezeStockDraft } from './FreezeMix';
 import type { OperationProps } from './OperationForms';
 
@@ -47,6 +46,7 @@ const numberOrNull = (text: string) => (text.trim() && Number.isFinite(Number(te
 interface Child {
   vessel: string;
   label: string;
+  useValid: boolean;
   use: CultureVesselUse | null;
   product: VesselProduct | null;
   cells: string;
@@ -54,7 +54,7 @@ interface Child {
   suspensionMl: string;
   input: 'target' | 'cells' | 'volume';
 }
-const newChild = (): Child => ({ vessel: '', label: '', use: null, product: null, cells: '', suspensionMl: '', input: 'target' });
+const newChild = (): Child => ({ vessel: '', label: '', use: null, useValid: true, product: null, cells: '', suspensionMl: '', input: 'target' });
 const unitsOf = (c: Child) => c.use?.usedWells ?? 1;
 
 /** Inputs of one passage record. Plate-by-plate passages keep one per plate: the common one unless that plate differs. */
@@ -93,7 +93,7 @@ function derivePassage(draft: PassageDraft, culture: CultureDto, plateCount: num
     const suspensionMl = concentrationN && Number(cells) > 0 ? String(Number(cells) / (concentrationN * units)) : '';
     return { ...c, cells, suspensionMl };
   });
-  const volumeConflict = children.some((c) => c.use?.mediumMl != null && Number(c.suspensionMl) * unitsOf(c) > c.use.mediumMl + 1e-9);
+  const volumeConflict = children.findIndex((c) => c.use?.mediumMl != null && Number(c.suspensionMl) * unitsOf(c) > c.use.mediumMl + 1e-9);
   const seededKnown = children.every((c) => c.cells.trim() !== '');
   const seeded = children.reduce((sum, c) => sum + (Number(c.cells) || 0), 0);
   const leftoverCells = recoveredN === null || !seededKnown ? null : Math.max(0, recoveredN - seeded);
@@ -151,19 +151,35 @@ type PassageDerived = ReturnType<typeof derivePassage>;
 
 /** The per-record part of a passage request; throws the first input problem. */
 function passageRequest(draft: PassageDraft, d: PassageDerived) {
-  if (d.counterProblem) throw new Error(d.counterProblem);
-  if (d.volumeConflict) throw new Error('현탁액 부피가 최종 배양 부피보다 큽니다. 목표·현탁액 농도·최종 부피를 확인하세요');
   const { children } = d;
-  const filled = children.filter((c) => c.cells.trim()).length;
-  if (filled && !d.seededKnown) throw new Error('접종 세포 수는 모든 새 배양에 넣거나 모두 비워 두세요');
-  if (children.some((c) => c.cells.trim() && !(Number(c.cells) > 0))) throw new Error('접종 세포 수는 0보다 커야 합니다');
-  if (filled && d.recoveredN === null) throw new Error('접종 세포 수를 적으려면 회수한 생세포 수(계수기 값 또는 직접 입력)가 필요합니다');
-  if (filled && d.recoveredN !== null)
-    passageConservation(
-      d.recoveredN,
-      children.map((c) => Number(c.cells)),
-    );
-  if (draft.leftover === 'frozen' && d.leftoverCells === null) throw new Error('남은 세포를 동결하려면 회수 생세포 수와 접종 세포 수가 필요합니다');
+  const child = (i: number, selector: string) => `[data-passage-child="${i}"] ${selector}`;
+  const invalidVessel = children.findIndex((c) => !c.useValid);
+  if (invalidVessel !== -1)
+    throw new RecordIssue(`새 배양 ${invalidVessel + 1} 용기의 개수와 부피를 확인하세요.`, child(invalidVessel, '[data-testid="vessel-use-picker"] select'));
+  const missingVessel = children.findIndex((c) => !c.use && !c.vessel.trim());
+  if (missingVessel !== -1)
+    throw new RecordIssue(`새 배양 ${missingVessel + 1}의 용기를 선택하거나 직접 입력하세요.`, child(missingVessel, '[name="child-vessel"]'));
+  if (d.counterProblem) throw new RecordIssue(d.counterProblem, '.cell-counter input');
+  if (draft.confluency.trim() && !(Number(draft.confluency) >= 0 && Number(draft.confluency) <= 100))
+    throw new RecordIssue('덮임률은 0–100% 범위입니다.', '[name="passage-confluency"]');
+  if (d.volumeConflict !== -1)
+    throw new RecordIssue('현탁액 부피가 최종 배양 부피보다 큽니다. 목표·현탁액 농도·최종 부피를 확인하세요.', child(d.volumeConflict, '[name="child-volume"]'));
+  const firstSeeded = children.findIndex((c) => c.cells.trim());
+  if (firstSeeded !== -1 && !d.seededKnown)
+    throw new RecordIssue('접종 세포 수는 모든 새 배양에 넣거나 모두 비워 두세요.', child(children.findIndex((c) => !c.cells.trim()), '[data-seeded-cells] input'));
+  const badSeeded = children.findIndex((c) => c.cells.trim() && !(Number(c.cells) > 0));
+  if (badSeeded !== -1) throw new RecordIssue('접종 세포 수는 0보다 커야 합니다.', child(badSeeded, '[data-seeded-cells] input'));
+  if (firstSeeded !== -1 && d.recoveredN === null)
+    throw new RecordIssue('접종 세포 수를 적으려면 회수한 생세포 수(계수기 값 또는 직접 입력)가 필요합니다.', '[name="recovered-cells"]');
+  if (firstSeeded !== -1 && d.recoveredN !== null) {
+    try {
+      passageConservation(d.recoveredN, children.map((c) => Number(c.cells)));
+    } catch (e) {
+      throw new RecordIssue((e as Error).message, child(firstSeeded, '[data-seeded-cells] input'));
+    }
+  }
+  if (draft.leftover === 'frozen' && d.leftoverCells === null)
+    throw new RecordIssue('남은 세포를 동결하려면 회수 생세포 수와 접종 세포 수가 필요합니다.', d.recoveredN === null ? '[name="recovered-cells"]' : '[data-seeded-cells] input');
   let freeze: Record<string, unknown> | null = null;
   if (draft.leftover === 'frozen' && d.freezePlan && d.leftoverCells !== null) {
     const request = freezeRequest(d.freezePlan, draft.freeze, { recoveredLiveCells: d.leftoverCells, retainedCells: 0, suspensionCellsPerMl: d.concentrationN });
@@ -213,6 +229,7 @@ function PlatePicker({
         {culture.plates.map((p) => (
           <label key={p.no} className={`flex items-center gap-1.5 ${p.status === 'active' ? '' : 'text-fg-dim'}`}>
             <input
+              name="source-plate"
               type="checkbox"
               disabled={p.status !== 'active'}
               checked={selected.includes(p.no)}
@@ -233,7 +250,7 @@ function PlatePicker({
  * not seeded (discard, keep growing in the original vessel, or freeze as stock in the same step). Several plates are
  * either pooled into one record or passaged plate by plate: common conditions, with any plate given its own.
  */
-export function PassageForm({ line, culture, profiles, initialAt, initialPlate, defaultCellsPerVial, onSaved }: HarvestProps) {
+export function PassageForm({ line, culture, profiles, initialAt, initialPlate, defaultCellsPerVial, onSaved, onComplete, onCancel }: HarvestProps) {
   const [at, setAt] = useState(() => localInput(initialAt ?? Date.now()));
   const [reagent, setReagent] = useState('');
   const [common, setCommon] = useState<PassageDraft>(() => ({
@@ -256,9 +273,10 @@ export function PassageForm({ line, culture, profiles, initialAt, initialPlate, 
   const [tab, setTab] = useState<number | null>(null);
   const [note, setNote] = useState('');
   const [records, setRecords] = useState<Record<string, string>>({});
-  const [protocolRun, setProtocolRun] = useState<ProtocolRunEdit>(null);
+  const protocol = useProtocolRunDraft();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { root, error, clearError, showError, validate } = useRecordError();
+  const recordDraft = useRecordDraft({ at, reagent, common, sourcePlates, perPlate, own, note, records }, save, `${culture.label} · 계대`, undefined, protocol.dirty);
   const profile = executionProfile(profiles, culture).profile;
   const multiPlate = culture.plates.length > 1;
   const byPlate = multiPlate && perPlate && sourcePlates.length > 1;
@@ -286,30 +304,45 @@ export function PassageForm({ line, culture, profiles, initialAt, initialPlate, 
     .join(' ');
 
   async function save() {
-    setBusy(true);
-    setError(null);
+    if (busy) return false;
+    clearError();
     try {
-      if (multiPlate && !sourcePlates.length) throw new Error('계대한 plate를 하나 이상 고르세요');
+      validate('[data-passage-shared]');
+      if (multiPlate && !sourcePlates.length) throw new RecordIssue('계대한 plate를 하나 이상 고르세요.', '[name="source-plate"]:enabled');
+      if (!reagent.trim()) throw new RecordIssue('사용한 해리 시약·농도를 입력하세요.', '[name="passage-reagent"]');
       const shared = {
         at: isoFromInput(at),
         dissociationReagent: reagent,
         note: composeOperationNote(note, profile, 'passage', records),
-        protocolRun,
+        protocolRun: protocol.value,
       };
       const bodies = groups.map((g) => {
         try {
           return { ...shared, ...passageRequest(g.draft, derivePassage(g.draft, culture, g.plates.length, line)), sourcePlates: multiPlate ? g.plates : null };
         } catch (e) {
-          throw new Error(byPlate ? `plate ${g.plates[0]}: ${(e as Error).message}` : (e as Error).message);
+          if (byPlate) setTab(g.draft === common ? null : g.plates[0]);
+          const message = byPlate ? `plate ${g.plates[0]}: ${(e as Error).message}` : (e as Error).message;
+          throw new RecordIssue(message, e instanceof RecordIssue ? e.selector : undefined);
         }
       });
+      validate('[data-passage-fields]');
+      setBusy(true);
       const result = byPlate
         ? await api<{ warnings: string[] }>(`/api/cultures/${culture.id}/passage-groups`, { method: 'POST', json: { groups: bodies } })
         : await api<{ warnings: string[] }>(`/api/cultures/${culture.id}/passage`, { method: 'POST', json: bodies[0] });
       if (result.warnings.length) alert(result.warnings.join('\n'));
+      recordDraft.markSaved();
+      protocol.markSaved();
       onSaved();
+      return true;
     } catch (e) {
-      setError((e as Error).message);
+      if (byPlate && e instanceof Error && !(e instanceof RecordIssue)) {
+        // The batched endpoint prefixes failures that only it can check with their source plate.
+        const plate = Number(/^plate (\d+):/.exec(e.message)?.[1]);
+        if (sourcePlates.includes(plate)) setTab(own[plate] ? plate : null);
+      }
+      showError(e);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -328,16 +361,16 @@ export function PassageForm({ line, culture, profiles, initialAt, initialPlate, 
   });
   return (
     <form
+      ref={root}
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        void save();
+        void save().then((saved) => { if (saved) onComplete?.(); });
       }}
     >
-      <p className="mb-3 rounded-lg bg-sunken p-3 text-sm">
-        세포를 회수·계수해 새 용기에 접종합니다. 새 배양은 P{culture.passage + 1}입니다. 배지만 바꾸려면 배지 교체를 사용하세요.
-      </p>
-      <PlanRecordSection profiles={profiles} culture={culture} stage="passage" lineId={line.id} records={records} onRecords={setRecords} />
-      <ProtocolRunSection line={line} profile={profile} folder="passage" value={protocolRun} onChange={setProtocolRun} performed={performed} />
+      <RecordTarget name={`${culture.label} → P${culture.passage + 1} 새 배양`} />
+      <fieldset disabled={busy} className="contents">
+      <div data-passage-shared>
       <Field label="계대 일시">
         <input required type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} />
       </Field>
@@ -366,6 +399,7 @@ export function PassageForm({ line, culture, profiles, initialAt, initialPlate, 
       )}
       <Field label="사용한 해리 시약·농도">
         <input
+          name="passage-reagent"
           required
           maxLength={200}
           className={inputCls}
@@ -374,6 +408,7 @@ export function PassageForm({ line, culture, profiles, initialAt, initialPlate, 
           placeholder="제품·농도·실제 처리 조건은 확인한 SOP를 따르세요"
         />
       </Field>
+      </div>
       {byPlate && (
         <div className="mb-3 flex flex-wrap gap-1.5">
           <button type="button" className={editing === null ? smallPrimaryBtnCls : smallBtnCls} aria-pressed={editing === null} onClick={() => setTab(null)}>
@@ -389,6 +424,7 @@ export function PassageForm({ line, culture, profiles, initialAt, initialPlate, 
       {editing !== null && (
         <label className="mb-3 flex items-center gap-1.5 text-sm">
           <input
+            data-plate-uses-common
             type="checkbox"
             checked={!own[editing]}
             onChange={(e) => {
@@ -406,6 +442,7 @@ export function PassageForm({ line, culture, profiles, initialAt, initialPlate, 
       )}
       {editDraft ? (
         <>
+          <div data-passage-fields>
           {byPlate && (
             <p className="mb-3 rounded-lg bg-sunken p-3 text-xs text-fg-muted">
               {editing === null
@@ -421,6 +458,7 @@ export function PassageForm({ line, culture, profiles, initialAt, initialPlate, 
             d={derivePassage(editDraft, culture, byPlate ? 1 : sourcePlates.length, line)}
             line={line}
           />
+          </div>
         </>
       ) : (
         <p className="mb-3 rounded-lg bg-sunken p-3 text-sm">
@@ -428,17 +466,23 @@ export function PassageForm({ line, culture, profiles, initialAt, initialPlate, 
         </p>
       )}
       <p className="mb-3 text-sm text-fg-muted">{outcome}</p>
-      <details className="mb-3">
+      <details className="mb-3" data-record-aux>
         <summary className="cursor-pointer text-sm">용기 변경 계산 열기 (기록에 자동 적용하지 않음)</summary>
         <VesselChangeCalculator source={{ use: culture.vesselUse }} />
       </details>
       <Field label="메모">
         <textarea className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
+      <PlanRecordSection profiles={profiles} culture={culture} stage="passage" lineId={line.id} records={records} onRecords={setRecords} changes={protocol.changes}>
+        <ProtocolRunSection line={line} profile={profile} folder="passage" value={protocol.value} onChange={protocol.onChange} onDefault={protocol.onDefault} performed={performed} />
+      </PlanRecordSection>
+      </fieldset>
       <FormError>{error}</FormError>
-      <button className={primaryBtnCls} disabled={busy || !sourcePlates.length}>
-        {busy ? '저장 중…' : byPlate ? `계대 저장 (plate ${groups.length}개)` : '계대 저장'}
-      </button>
+      <div className="record-form-actions">
+        <RecordFooter busy={busy} onCancel={onCancel}>
+          <button className={primaryBtnCls} disabled={busy}>{busy ? '저장 중…' : byPlate ? `계대 저장 (plate ${groups.length}개)` : '계대 저장'}</button>
+        </RecordFooter>
+      </div>
     </form>
   );
 }
@@ -485,56 +529,6 @@ function PassageDraftFields({
   }
   return (
     <>
-      <Field label="계대 직전 덮임률 (%)">
-        <input
-          type="number"
-          min="0"
-          max="100"
-          step="any"
-          className={inputCls}
-          value={draft.confluency}
-          onChange={(e) => set({ confluency: e.target.value })}
-        />
-      </Field>
-      <Field label="펠릿 현탁 부피 (mL)" hint="계수하든 안 하든 펠릿을 다시 푼 배지 부피를 적습니다. 새 dish에 덜어 넣은 양과 비교해 분주 비율을 계산합니다.">
-        <input
-          type="number"
-          min="0"
-          step="any"
-          className={inputCls}
-          value={counter.countSuspensionMl}
-          onChange={(e) => set({ counter: { ...counter, countSuspensionMl: e.target.value } })}
-        />
-      </Field>
-      <CellCounterFields value={counter} onChange={(next) => set({ counter: next })} withSuspension={false} />
-      {!d.counted && (
-        <details className="mb-3">
-          <summary className="cursor-pointer text-sm">계수기 값 없이 직접 입력 · 혈구계산판</summary>
-          <FieldRow>
-            <Field label="회수한 살아 있는 세포 수">
-              <input type="number" min="1" step="any" className={inputCls} value={draft.recovered} onChange={(e) => set({ recovered: e.target.value })} />
-            </Field>
-            <Field label="생세포 농도 (cells/mL, 선택)">
-              <input
-                type="number"
-                min="0.000001"
-                step="any"
-                className={inputCls}
-                value={draft.concentration}
-                onChange={(e) => set({ concentration: e.target.value, manualViability: null })}
-              />
-            </Field>
-          </FieldRow>
-          <p className="mb-3 text-xs text-fg-muted">이미 살아 있는 세포를 센 값입니다. 생존율을 다시 곱하지 않습니다.</p>
-          <CellCountCalculator
-            volume={counter.countSuspensionMl}
-            onApply={(v) => set({ recovered: '', concentration: String(v.cellsPerMl), manualViability: v.viabilityPct })}
-          />
-        </details>
-      )}
-      <Field label="계대 목표 파종 밀도 (cells/cm²)" hint="세포주 정보의 기본값입니다. 이번 계대만 바꾸거나 비울 수 있습니다.">
-        <ScientificInput label="계대 목표 파종 밀도" value={draft.targetDensity} onChange={(targetDensity) => set({ targetDensity })} />
-      </Field>
       {children.map((c, i) => {
         const area = d.childAreas[i];
         const units = unitsOf(c);
@@ -542,21 +536,22 @@ function PassageDraftFields({
         const suspensionMl = numberOrNull(c.suspensionMl);
         const addedMl = finalMl === null || !suspensionMl ? null : finalMl - suspensionMl;
         return (
-          <fieldset key={i} className="mb-4 rounded-lg border border-line p-3">
+          <fieldset key={i} data-passage-child={i} className="mb-4 rounded-lg border border-line p-3">
             <legend className="px-1 text-sm font-medium">새 배양 {i + 1}</legend>
             <VesselUsePicker
               value={c.use}
               finalVolume
-              onChange={(use, product) => patchChild(i, { use, product })}
+              onChange={(use, product, useValid) => patchChild(i, useValid ? { use, product, useValid } : { useValid })}
             />
-            {!c.use && (
+            {!c.use && c.useValid && (
               <Field label={`새 배양 ${i + 1} 용기 (직접 입력)`}>
-                <input required className={inputCls} value={c.vessel} onChange={(e) => patchChild(i, { vessel: e.target.value })} />
+                <input name="child-vessel" required className={inputCls} value={c.vessel} onChange={(e) => patchChild(i, { vessel: e.target.value })} />
               </Field>
             )}
             <FieldRow>
               <Field label={`${c.product && c.product.wellsPerUnit > 1 ? 'well' : 'dish'} 1개당 넣을 현탁액 (mL)`}>
                 <input
+                  name="child-volume"
                   type="number"
                   min="0"
                   step="any"
@@ -567,7 +562,9 @@ function PassageDraftFields({
                 />
               </Field>
               <Field label={`접종 세포 수 (cells, 새 배양 ${i + 1} 전체)`}>
+                <div data-seeded-cells>
                 <ScientificInput label={`새 배양 ${i + 1} 접종 세포 수`} value={c.cells} onChange={(text) => patchChild(i, { input: 'cells', cells: text })} />
+                </div>
               </Field>
             </FieldRow>
             <p className="mb-2 text-xs text-fg-muted">
@@ -618,6 +615,59 @@ function PassageDraftFields({
           분주 비율대로 dish당 현탁액·세포 수 채우기
         </button>
       </div>
+      <Field label="계대 직전 덮임률 (%)">
+        <input
+          name="passage-confluency"
+          type="number"
+          min="0"
+          max="100"
+          step="any"
+          className={inputCls}
+          value={draft.confluency}
+          onChange={(e) => set({ confluency: e.target.value })}
+        />
+      </Field>
+      <Field label="펠릿 현탁 부피 (mL)" hint="계수하든 안 하든 펠릿을 다시 푼 배지 부피를 적습니다. 새 dish에 덜어 넣은 양과 비교해 분주 비율을 계산합니다.">
+        <input
+          type="number"
+          min="0"
+          step="any"
+          className={inputCls}
+          value={counter.countSuspensionMl}
+          onChange={(e) => set({ counter: { ...counter, countSuspensionMl: e.target.value } })}
+        />
+      </Field>
+      <CellCounterFields value={counter} onChange={(next) => set({ counter: next })} withSuspension={false} />
+      {!d.counted && (
+        <details className="mb-3">
+          <summary className="cursor-pointer text-sm">계수기 값 없이 직접 입력 · 혈구계산판</summary>
+          <FieldRow>
+            <Field label="회수한 살아 있는 세포 수">
+              <input name="recovered-cells" type="number" min="1" step="any" className={inputCls} value={draft.recovered} onChange={(e) => set({ recovered: e.target.value })} />
+            </Field>
+            <Field label="생세포 농도 (cells/mL, 선택)">
+              <input
+                type="number"
+                min="0.000001"
+                step="any"
+                className={inputCls}
+                value={draft.concentration}
+                onChange={(e) => set({ concentration: e.target.value, manualViability: null })}
+              />
+            </Field>
+          </FieldRow>
+          <p className="mb-3 text-xs text-fg-muted">이미 살아 있는 세포를 센 값입니다. 생존율을 다시 곱하지 않습니다.</p>
+          <div data-record-aux>
+          <CellCountCalculator
+            volume={counter.countSuspensionMl}
+            onApply={(v) => set({ recovered: '', concentration: String(v.cellsPerMl), manualViability: v.viabilityPct })}
+          />
+          </div>
+        </details>
+      )}
+      <Field label="계대 목표 파종 밀도 (cells/cm²)" hint="세포주 정보의 기본값입니다. 이번 계대만 바꾸거나 비울 수 있습니다.">
+        <ScientificInput label="계대 목표 파종 밀도" value={draft.targetDensity} onChange={(targetDensity) => set({ targetDensity })} />
+      </Field>
       <Field label="분주 비율" hint={ratio === null ? `자동 계산: ${auto.basis}` : `직접 입력함 · 자동 계산은 ${auto.text} (${auto.basis})`}>
         <div className="flex gap-2">
           <input className={inputCls} maxLength={120} placeholder="예: 1:5" value={ratio ?? auto.text} onChange={(e) => set({ ratio: e.target.value })} />
@@ -658,7 +708,7 @@ function PassageDraftFields({
  * suspension volume gives the cells; the line's stock concentration gives the cells per vial; the vial count is chosen
  * within what the cells allow, and the freezing medium's strength fixes how much of it goes in.
  */
-export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, defaultCellsPerVial, onSaved }: HarvestProps) {
+export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, defaultCellsPerVial, onSaved, onComplete, onCancel }: HarvestProps) {
   const [at, setAt] = useState(() => localInput(initialAt ?? Date.now()));
   const [confluency, setConfluency] = useState('');
   const [reagent, setReagent] = useState('');
@@ -674,10 +724,11 @@ export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, d
   const [testNote, setTestNote] = useState('');
   const [note, setNote] = useState('');
   const [records, setRecords] = useState<Record<string, string>>({});
-  const [protocolRun, setProtocolRun] = useState<ProtocolRunEdit>(null);
+  const protocol = useProtocolRunDraft();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { root, error, clearError, showError, validate } = useRecordError();
   const { active: activePlates, selected: sourcePlates, setSelected: setSourcePlates } = useSourcePlates(culture, initialPlate);
+  const draft = useRecordDraft({ at, confluency, reagent, counter, recovered, suspension, manualViability, retained, stock, end, testVials, testAt, testNote, note, records, sourcePlates }, save, `${culture.label} · 동결`, undefined, protocol.dirty);
   const multiPlate = culture.plates.length > 1;
   const profile = executionProfile(profiles, culture).profile;
   const { counted, problem: counterProblem } = readCounter(counter);
@@ -701,12 +752,15 @@ export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, d
     freezingMediumPerVialMl: plan.mix?.freezingMediumPerVialMl,
   });
   async function save() {
-    setBusy(true);
-    setError(null);
+    if (busy) return false;
+    clearError();
     try {
-      if (!sourcePlates.length) throw new Error('동결한 plate를 하나 이상 고르세요');
-      if (counterProblem) throw new Error(counterProblem);
-      if (recoveredN === null) throw new Error('Live cell concentration과 펠릿 현탁 부피(또는 회수한 생세포 수)를 넣으세요');
+      validate('[data-freeze-source]');
+      if (!sourcePlates.length) throw new RecordIssue('동결한 plate를 하나 이상 고르세요.', '[name="source-plate"]:enabled');
+      if (counterProblem) throw new RecordIssue(counterProblem, '.cell-counter input');
+      if (recoveredN === null) throw new RecordIssue('회수한 생세포 수 또는 생세포 농도와 펠릿 현탁 부피를 입력하세요.', '[name="recovered-cells"]');
+      validate();
+      setBusy(true);
       const request = freezeRequest(plan, stock, { recoveredLiveCells: recoveredN, retainedCells: retainedN, suspensionCellsPerMl: suspensionN });
       const composed = composeOperationNote(note, profile, 'freeze', records);
       await api(`/api/cultures/${culture.id}/freeze`, {
@@ -729,51 +783,45 @@ export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, d
           },
           note: composed,
           notes: composed,
-          protocolRun,
+          protocolRun: protocol.value,
         },
       });
+      draft.markSaved();
+      protocol.markSaved();
       onSaved();
+      return true;
     } catch (e) {
-      setError((e as Error).message);
+      showError(e);
+      return false;
     } finally {
       setBusy(false);
     }
   }
   return (
     <form
+      ref={root}
+      noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        void save();
+        void save().then((saved) => { if (saved) onComplete?.(); });
       }}
     >
+      <RecordTarget name={culture.label} />
+      <fieldset disabled={busy} className="contents">
+      <div data-freeze-source>
+        <Field label="동결 일시">
+          <input required type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} />
+        </Field>
       {multiPlate && (
         <PlatePicker culture={culture} label="stock을 만든 plate" selected={sourcePlates} onChange={setSourcePlates}>
           <p className="mt-1 text-xs text-fg-muted">고른 plate에서 회수한 세포만 입력하세요. 고르지 않은 plate는 계속 배양합니다.</p>
         </PlatePicker>
       )}
-      <PlanRecordSection profiles={profiles} culture={culture} stage="freeze" lineId={line.id} records={records} onRecords={setRecords} />
-      <ProtocolRunSection line={line} profile={profile} folder="freeze" value={protocolRun} onChange={setProtocolRun} performed={performed} />
+      </div>
       <fieldset className="op-section">
         <legend>
           <b>1</b>계수
         </legend>
-        <FieldRow>
-          <Field label="동결 일시">
-            <input required type="datetime-local" className={inputCls} value={at} onChange={(e) => setAt(e.target.value)} />
-          </Field>
-          <Field label="사용한 해리 시약·농도">
-            <input
-              maxLength={200}
-              className={inputCls}
-              value={reagent}
-              onChange={(e) => setReagent(e.target.value)}
-              placeholder="비우면 배양 조건의 계대 시약이 프로토콜에 들어갑니다"
-            />
-          </Field>
-          <Field label="동결 직전 덮임률 (%)">
-            <input type="number" min="0" max="100" step="any" className={inputCls} value={confluency} onChange={(e) => setConfluency(e.target.value)} />
-          </Field>
-        </FieldRow>
         <Field label="펠릿 현탁 부피 (mL)" hint="펠릿을 다시 풀어 계수한 배지 부피. Live cell concentration × 이 부피 = 회수한 생세포">
           <input
             type="number"
@@ -790,12 +838,13 @@ export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, d
             <summary className="cursor-pointer text-sm">계수기 값 없이 직접 입력 · 혈구계산판</summary>
             <FieldRow>
               <Field label="회수한 살아 있는 세포 수">
-                <input type="number" min="0" step="any" className={inputCls} value={recovered} onChange={(e) => setRecovered(e.target.value)} />
+                <input name="recovered-cells" type="number" min="0" step="any" className={inputCls} value={recovered} onChange={(e) => setRecovered(e.target.value)} />
               </Field>
               <Field label="현탁액 생세포 농도 (cells/mL, 선택)">
                 <input type="number" min="0" step="any" className={inputCls} value={suspension} onChange={(e) => { setSuspension(e.target.value); setManualViability(null); }} />
               </Field>
             </FieldRow>
+            <div data-record-aux>
             <CellCountCalculator
               volume={counter.countSuspensionMl}
               onApply={(v) => {
@@ -804,6 +853,7 @@ export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, d
                 setManualViability(v.viabilityPct);
               }}
             />
+            </div>
           </details>
         )}
         <Field label="계속 배양할 세포 수" hint="동결하지 않고 남겨 키울 세포. 없으면 0">
@@ -825,6 +875,14 @@ export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, d
         <legend>
           <b>3</b>기록
         </legend>
+        <FieldRow>
+          <Field label="사용한 해리 시약·농도">
+            <input maxLength={200} className={inputCls} value={reagent} onChange={(e) => setReagent(e.target.value)} placeholder="비우면 배양 조건의 계대 시약이 프로토콜에 들어갑니다" />
+          </Field>
+          <Field label="동결 직전 덮임률 (%)">
+            <input type="number" min="0" max="100" step="any" className={inputCls} value={confluency} onChange={(e) => setConfluency(e.target.value)} />
+          </Field>
+        </FieldRow>
         <label className="mb-3 flex gap-2 text-sm">
           <input type="checkbox" checked={endSelected} disabled={retainedN > 0} onChange={(e) => setEnd(e.target.checked)} />
           {multiPlate ? '동결 후 선택한 plate 종료' : '동결 후 기존 배양 종료'}
@@ -858,10 +916,16 @@ export function FreezeForm({ line, culture, profiles, initialAt, initialPlate, d
           <textarea className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
       </fieldset>
+      <PlanRecordSection profiles={profiles} culture={culture} stage="freeze" lineId={line.id} records={records} onRecords={setRecords} changes={protocol.changes}>
+        <ProtocolRunSection line={line} profile={profile} folder="freeze" value={protocol.value} onChange={protocol.onChange} onDefault={protocol.onDefault} performed={performed} />
+      </PlanRecordSection>
+      </fieldset>
       <FormError>{error}</FormError>
-      <button className={primaryBtnCls} disabled={busy || !sourcePlates.length || !plan.allocation || plan.allocation.possibleVials < 1}>
-        {busy ? '저장 중…' : `${plan.vials >= 1 ? `${plan.vials} vial ` : ''}동결·배분 저장`}
-      </button>
+      <div className="record-form-actions">
+        <RecordFooter busy={busy} onCancel={onCancel}>
+          <button className={primaryBtnCls} disabled={busy}>{busy ? '저장 중…' : `${plan.vials >= 1 ? `${plan.vials} vial ` : ''}동결·배분 저장`}</button>
+        </RecordFooter>
+      </div>
     </form>
   );
 }

@@ -62,13 +62,18 @@ function ProviderRow({ id, name, setup, auth, desktop }: { id: Engine; name: str
   };
   const running = status?.operation?.state === 'running';
   const label = !status ? (error ? '상태 확인 실패' : '확인 중') : running ? (status.operation?.phase === 'install' ? '설치 중' : '로그인 중') : !status.installed ? '설치 필요' : status.auth === 'connected' ? '연결됨' : status.auth === 'disconnected' ? '로그인 필요' : '연결 상태 확인 불가';
+  const retry = status?.operation?.state === 'error' || status?.operation?.state === 'cancelled';
+  const connectLabel = !status?.installed
+    ? `도구 설치 후 계정 연결${retry ? ' 다시 시도' : ''}`
+    : status.auth === 'connected' ? '계정 다시 연결'
+      : `브라우저에서 계정 연결${retry ? ' 다시 시도' : ''}`;
   return (
     <SettingsRow label={name} aside={desktop ? <span className="text-[11px] text-fg-muted">{label}</span> : undefined}
       description={<><a className="text-accent hover:underline" href={setup} target="_blank" rel="noreferrer">공식 설치 안내</a>{' · '}<a className="text-accent hover:underline" href={auth} target="_blank" rel="noreferrer">로그인 도움말</a></>}>
       {desktop && <div className="mt-2 space-y-2">
         <div className="flex flex-wrap gap-2">
           {running ? <button className={btnCls} disabled={busy} onClick={() => void action('cancel')}>취소</button> : <>
-            {status && <button className={btnCls} disabled={busy || (!status.installed && !status.canInstall)} onClick={() => void action('connect')}>{status.operation?.state === 'error' || status.operation?.state === 'cancelled' ? '브라우저 계정 연결 다시 시도' : status.auth === 'connected' ? '계정 다시 연결' : '브라우저 계정 연결'}</button>}
+            {status && (status.installed || status.canInstall) && <button className={btnCls} disabled={busy} onClick={() => void action('connect')}>{connectLabel}</button>}
             <button className={smallGhostBtnCls} disabled={busy} onClick={() => void refresh()}>다시 확인</button>
           </>}
         </div>
@@ -87,7 +92,7 @@ function ProviderRow({ id, name, setup, auth, desktop }: { id: Engine; name: str
 
 export function ProviderConnections({ desktop }: { desktop: boolean }) {
   return <SettingsSection title="AI 연결" note={desktop ? '비밀번호나 토큰은 앱에 입력하지 않습니다. 브라우저가 별도 코드를 표시할 때만 CLI에 전달합니다.' : '계정 연결은 데스크톱 앱에서 할 수 있습니다. AI 없이도 나머지 기능은 모두 동작합니다.'}>
-    {desktop && <p className="px-4 py-3 text-[12px] leading-relaxed text-fg-muted">사용할 서비스 하나를 연결하세요. 처음에는 공식 CLI를 자동 설치한 뒤 브라우저에서 로그인합니다. 연결되면 해당 서비스를 기본 AI로 선택합니다.</p>}
+    {desktop && <p className="px-4 py-3 text-[12px] leading-relaxed text-fg-muted">AI 연결은 선택입니다. 설치된 도구는 브라우저에서 로그인만 합니다. 도구가 없으면 설치와 계정 연결을 시작하는 버튼이 표시됩니다.</p>}
     {providers.map((p) => <ProviderRow key={p.id} {...p} desktop={desktop} />)}
   </SettingsSection>;
 }

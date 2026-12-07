@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { Ban, Eraser, FileSpreadsheet, PencilLine, Plus, Upload } from 'lucide-react';
-import { applyPlate, emptyPlate, type BradfordData, type PlateMapping } from '../../shared/bradford';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { Ban, Eraser, FileSpreadsheet, PencilLine, Plus, RotateCcw, Upload } from 'lucide-react';
+import { applyPlate, emptyPlate, type BradfordData, type BradfordPlate, type PlateMapping } from '../../shared/bradford';
 import { api } from '../api';
 import { btnCls, inputCls, primaryBtnCls, smallIconBtnCls } from './Dialog';
+import { DraftNumber } from './DraftNumber';
+import { movePlateFocus, plateColumns, plateRows } from './bradford-workspace';
 
 interface Grid {
   id: string;
@@ -23,7 +25,7 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const SAMPLE_HUES = ['#0f9d8a', '#c77d0a', '#7c5cf0', '#d6457f', '#3f9b3f', '#e0662b', '#2aa4d8', '#8a6d3b'];
 /** One hue per sample, shared by its wells, its table row and its marker on the curve. */
 export const sampleHue = (index: number) => SAMPLE_HUES[index % SAMPLE_HUES.length];
-const position = (i: number) => `${'ABCDEFGH'[Math.floor(i / 12)]}${(i % 12) + 1}`;
+const position = (i: number) => `${plateRows[Math.floor(i / plateColumns)]}${i % plateColumns + 1}`;
 const numericCount = (values: (number | null)[]) => values.filter((v) => v !== null).length;
 
 /** Each well measured for one standard or sample, in plate order. */
@@ -58,25 +60,30 @@ export function BradfordMeasure({ data, onChange }: Props) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const [imported, setImported] = useState<{ filename: string; grids: Grid[]; gridId: string } | null>(null);
+  const currentData = useRef(data);
+  useLayoutEffect(() => { currentData.current = data; }, [data]);
   const plate = data.plate;
   const filled = plate ? numericCount(plate.values) : 0;
-  const manualValues = !plate && [...data.standards, ...data.samples].some((row) => row.reps.some((r) => r.abs !== null));
   const grid = imported?.grids.find((g) => g.id === imported.gridId);
 
   function applyGrid(filename: string, next: Grid) {
-    onChange(
-      applyPlate({
-        ...data,
-        wavelengthNm: next.wavelengthNm ?? data.wavelengthNm,
-        plate: {
-          ...(plate ?? emptyPlate()),
-          values: [...next.values],
-          filename,
-          sheet: `${next.sheet} · ${next.origin}`,
-          wavelengthNm: next.wavelengthNm,
-        },
-      }),
-    );
+    const current = currentData.current;
+    onChange({
+      ...current,
+      wavelengthNm: next.wavelengthNm ?? current.wavelengthNm,
+      plate: {
+        ...(current.plate ?? emptyPlate()),
+        values: next.values,
+        filename,
+        sheet: `${next.sheet} · ${next.origin}`,
+        wavelengthNm: next.wavelengthNm,
+      },
+    });
+  }
+  function hasManualReadings(current: BradfordData) {
+    if (current.plate) return false;
+    const measured = (row: BradfordData['standards'][number] | BradfordData['samples'][number]) => row.reps.some((r) => r.abs !== null);
+    return current.standards.some(measured) || current.samples.some(measured);
   }
   async function upload(file: File) {
     setBusy(true);
@@ -89,8 +96,9 @@ export function BradfordMeasure({ data, onChange }: Props) {
       if (!response.grids.length) throw new Error('8행 × 12열 측정값 표를 찾지 못했습니다');
       // The fullest table is the reading; the others stay one select away.
       const best = response.grids.reduce((a, b) => (numericCount(b.values) > numericCount(a.values) ? b : a));
-      if (manualValues && !window.confirm('직접 입력한 반복값 대신 파일의 well 측정값을 사용합니다. 계속할까요?')) return;
-      if (filled && !window.confirm('기존 측정값을 새 파일 값으로 바꿀까요? well 배정은 그대로 둡니다.')) return;
+      const current = currentData.current;
+      if (hasManualReadings(current) && !window.confirm('직접 입력한 반복값 대신 파일의 well 측정값을 사용합니다. 계속할까요?')) return;
+      if (current.plate?.values.some((value) => value !== null) && !window.confirm('기존 측정값을 새 파일 값으로 바꿀까요? well 배정은 그대로 둡니다.')) return;
       applyGrid(response.filename, best);
       setImported({ ...response, gridId: best.id });
     } catch (e) {
@@ -101,8 +109,8 @@ export function BradfordMeasure({ data, onChange }: Props) {
   }
   function setMode(next: 'plate' | 'manual') {
     if (next === 'plate' && !plate) {
-      if (manualValues && !window.confirm('플레이트 모드에서는 직접 입력한 반복값 대신 well 측정값을 사용합니다. 시작할까요?')) return;
-      onChange(applyPlate({ ...data, plate: emptyPlate() }));
+      if (hasManualReadings(data) && !window.confirm('플레이트 모드에서는 직접 입력한 반복값 대신 well 측정값을 사용합니다. 시작할까요?')) return;
+      onChange({ ...data, plate: emptyPlate() });
     }
     if (next === 'manual' && plate) {
       if (!window.confirm('플레이트 연결을 해제하고 현재 값을 반복값으로 옮겨 직접 편집할까요?')) return;
@@ -161,12 +169,15 @@ export function BradfordMeasure({ data, onChange }: Props) {
         )}
         <label className="ml-auto flex items-center gap-2 text-[12.5px] text-fg-muted">
           파장
-          <input
-            type="number"
-            min="1"
+          <DraftNumber
+            aria-label="파장"
+            step="any"
             className={`${inputCls} w-[72px]`}
             value={data.wavelengthNm}
-            onChange={(e) => onChange({ ...data, wavelengthNm: Number(e.target.value) })}
+            validate={(value) => value !== null && value > 0 ? undefined : '0보다 큰 값을 입력하세요'}
+            onCommit={(value) => {
+              if (value !== null) onChange({ ...data, wavelengthNm: value });
+            }}
           />
           nm
         </label>
@@ -210,18 +221,18 @@ export function BradfordMeasure({ data, onChange }: Props) {
 /** Step 2: pick a standard or sample, then click or drag across the wells that hold it. */
 export function BradfordPlateMap({ data, onChange }: Props) {
   const plate = data.plate ?? emptyPlate();
-  const [picked, setPicked] = useState<Tool>({ kind: 'standard', index: 0 });
-  const [editing, setEditing] = useState(false),
-    [error, setError] = useState('');
-  const stroke = useRef<{ exclude?: boolean } | null>(null);
-  // A deleted row must not leave the brush pointing at its successor.
-  const tool: Tool =
-    (picked.kind === 'standard' && picked.index >= data.standards.length) || (picked.kind === 'sample' && picked.index >= data.samples.length)
-      ? { kind: 'erase' }
-      : picked;
+  const [tool, setTool] = useState<Tool>({ kind: 'standard', index: 0 });
+  const [editing, setEditing] = useState(false);
+  const [focusIndex, setFocusIndex] = useState(0);
+  const [error, setError] = useState('');
+  const [undo, setUndo] = useState<Pick<BradfordPlate, 'mappings' | 'excluded'> | null>(null);
+  const grid = useRef<HTMLDivElement>(null);
+  const focusAfterModeChange = useRef(false);
+  const stroke = useRef<{ pointerId: number; plate: BradfordPlate; changed: boolean; exclude?: boolean } | null>(null);
+
   useEffect(() => {
-    const end = () => {
-      stroke.current = null;
+    const end = (event: PointerEvent) => {
+      if (stroke.current?.pointerId === event.pointerId) stroke.current = null;
     };
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
@@ -231,36 +242,85 @@ export function BradfordPlateMap({ data, onChange }: Props) {
     };
   }, []);
 
+  function focusWell(index: number) {
+    grid.current?.querySelector<HTMLElement>(`[data-well-index="${index}"]`)?.focus();
+  }
+  useLayoutEffect(() => {
+    if (!focusAfterModeChange.current) return;
+    focusAfterModeChange.current = false;
+    focusWell(focusIndex);
+  }, [editing, focusIndex]);
+
   function commit(next: BradfordData) {
     try {
-      onChange(applyPlate(next));
+      onChange(next);
       setError('');
-    } catch (e) {
+      return true;
+    } catch (cause) {
       stroke.current = null;
-      setError(e instanceof Error ? e.message : '배정을 적용하지 못했습니다');
+      setError(cause instanceof Error ? cause.message : '배정을 적용하지 못했습니다');
+      return false;
     }
   }
-  function paint(i: number, brush: Tool = tool) {
-    const next = structuredClone(plate);
+
+  function paint(index: number, brush: Tool, drag = stroke.current) {
+    const current = drag?.plate ?? plate;
+    let next: BradfordPlate;
     if (brush.kind === 'exclude') {
-      const target = stroke.current?.exclude ?? !next.excluded[i];
-      if (stroke.current) stroke.current.exclude = target;
-      if (next.excluded[i] === target) return;
-      next.excluded[i] = target;
+      const target = drag?.exclude ?? !current.excluded[index];
+      if (drag) drag.exclude = target;
+      if (current.excluded[index] === target) return;
+      const excluded = current.excluded.slice();
+      excluded[index] = target;
+      next = { ...current, excluded };
     } else {
       const mapping: PlateMapping = brush.kind === 'erase' ? null : { kind: brush.kind, index: brush.index };
-      const current = next.mappings[i];
-      if (current?.kind === mapping?.kind && current?.index === mapping?.index) return;
-      next.mappings[i] = mapping;
+      const old = current.mappings[index];
+      if (old?.kind === mapping?.kind && old?.index === mapping?.index) return;
+      const mappings = current.mappings.slice();
+      mappings[index] = mapping;
+      next = { ...current, mappings };
     }
-    commit({ ...data, plate: next });
+    if (!commit({ ...data, plate: next })) return;
+    if (!drag?.changed) setUndo({ mappings: current.mappings, excluded: current.excluded });
+    if (drag) {
+      drag.changed = true;
+      drag.plate = next;
+    }
   }
+
+  function changeMode(next: boolean) {
+    const invalid = !next && grid.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
+    if (invalid) {
+      setError('표시된 측정값을 고친 후 수정을 끝내세요');
+      invalid.focus();
+      return;
+    }
+    setError('');
+    focusAfterModeChange.current = true;
+    setEditing(next);
+  }
+
+  function onGridKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (!editing && event.key === 'F2') {
+      event.preventDefault();
+      changeMode(true);
+      return;
+    }
+    if ((editing && !event.altKey) || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const next = movePlateFocus(focusIndex, event.key);
+    if (next === undefined) return;
+    event.preventDefault();
+    if (next !== focusIndex) focusWell(next);
+  }
+
   const toolKey = 'index' in tool ? `${tool.kind}:${tool.index}` : tool.kind;
   const wellCounts = new Map<string, number>();
   for (const m of plate.mappings) if (m) wellCounts.set(`${m.kind}:${m.index}`, (wellCounts.get(`${m.kind}:${m.index}`) ?? 0) + 1);
   const numbers = plate.values.filter((v): v is number => v !== null);
-  const low = Math.min(...numbers),
-    span = Math.max(...numbers) - low;
+  const low = Math.min(...numbers);
+  const span = Math.max(...numbers) - low;
 
   return (
     <div className="space-y-3">
@@ -269,7 +329,7 @@ export function BradfordPlateMap({ data, onChange }: Props) {
           <div className="bf-palette-scroll">
             <p className="bf-palette-label">표준 (µg/mL)</p>
             {data.standards.map((s, i) => (
-              <button key={i} className="bf-tool" aria-pressed={toolKey === `standard:${i}`} onClick={() => setPicked({ kind: 'standard', index: i })}>
+              <button key={i} className="bf-tool" aria-pressed={toolKey === `standard:${i}`} onClick={() => setTool({ kind: 'standard', index: i })}>
                 <span className="bf-swatch" style={wellColors(data, { kind: 'standard', index: i })} />
                 <span>{s.conc}</span>
                 <span className="bf-tool-count">{wellCounts.get(`standard:${i}`)}</span>
@@ -284,15 +344,16 @@ export function BradfordPlateMap({ data, onChange }: Props) {
                 title="시료 추가"
                 disabled={data.samples.length >= 96}
                 onClick={() => {
-                  commit({ ...data, samples: [...data.samples, { name: `시료 ${data.samples.length + 1}`, dilution: 1, cultureId: null, reps: [] }] });
-                  setPicked({ kind: 'sample', index: data.samples.length });
+                  if (commit({ ...data, samples: [...data.samples, { name: `시료 ${data.samples.length + 1}`, dilution: 1, cultureId: null, reps: [] }] })) {
+                    setTool({ kind: 'sample', index: data.samples.length });
+                  }
                 }}
               >
-                <Plus size={13} />
+                <Plus size={13} aria-hidden />
               </button>
             </p>
             {data.samples.map((s, i) => (
-              <button key={i} className="bf-tool" aria-pressed={toolKey === `sample:${i}`} onClick={() => setPicked({ kind: 'sample', index: i })}>
+              <button key={i} className="bf-tool" aria-pressed={toolKey === `sample:${i}`} onClick={() => setTool({ kind: 'sample', index: i })}>
                 <span className="bf-swatch" style={wellColors(data, { kind: 'sample', index: i })} />
                 <span>{s.name || `시료 ${i + 1}`}</span>
                 <span className="bf-tool-count">{wellCounts.get(`sample:${i}`)}</span>
@@ -301,98 +362,140 @@ export function BradfordPlateMap({ data, onChange }: Props) {
             {!data.samples.length && <p className="px-2 pb-2 text-[12px] leading-relaxed text-fg-dim">+ 를 눌러 시료를 만들고 well을 칠하세요.</p>}
           </div>
           <div className="bf-palette-foot">
-            <button className="bf-tool" aria-pressed={tool.kind === 'erase'} onClick={() => setPicked({ kind: 'erase' })}>
-              <Eraser size={13} aria-hidden /> 지우개
+            <button className="bf-tool" aria-pressed={tool.kind === 'erase'} title="측정값은 유지하고 배정만 해제" onClick={() => setTool({ kind: 'erase' })}>
+              <Eraser size={13} aria-hidden /> 배정 해제
             </button>
-            <button
-              className="bf-tool"
-              aria-pressed={tool.kind === 'exclude'}
-              title="계산에서 빼거나 다시 넣기"
-              onClick={() => setPicked({ kind: 'exclude' })}
-            >
-              <Ban size={13} aria-hidden /> 제외
+            <button className="bf-tool" aria-pressed={tool.kind === 'exclude'} title="계산에서 빼거나 다시 넣기" onClick={() => setTool({ kind: 'exclude' })}>
+              <Ban size={13} aria-hidden /> 계산 제외
             </button>
           </div>
         </div>
-        <div className="min-w-0 overflow-x-auto pb-1">
-          <div className="bf-plate" role="grid" aria-label="96-well 플레이트">
-            <span />
-            {Array.from({ length: 12 }, (_, c) => (
-              <span key={c} className="bf-plate-axis" style={{ height: 16 }}>
-                {c + 1}
-              </span>
-            ))}
-            {plate.mappings.map((m, i) => {
-              const value = plate.values[i];
-              const label = m ? (m.kind === 'standard' ? String(data.standards[m.index]?.conc ?? '') : data.samples[m.index]?.name || `시료 ${m.index + 1}`) : '';
-              const heat = value !== null && span > 0 ? (value - low) / span : 0;
-              const style = m ? wellColors(data, m) : ({ '--well-fill': `color-mix(in srgb, var(--pr-fg) ${(2 + heat * 10).toFixed(1)}%, transparent)` } as CSSProperties);
-              return [
-                i % 12 === 0 && (
-                  <span key={`row${i}`} className="bf-plate-axis">
-                    {'ABCDEFGH'[i / 12]}
-                  </span>
-                ),
-                editing ? (
-                  <input
-                    key={i}
-                    aria-label={`${position(i)} 흡광도`}
-                    className="bf-well-input"
-                    type="number"
-                    step="any"
-                    value={value ?? ''}
-                    onChange={(e) => {
-                      const values = [...plate.values];
-                      values[i] = e.target.value === '' ? null : Number(e.target.value);
-                      commit({ ...data, plate: { ...plate, values } });
-                    }}
-                  />
-                ) : (
-                  <button
-                    key={i}
-                    className="bf-well"
-                    style={style}
-                    data-active={(m && toolKey === `${m.kind}:${m.index}`) || undefined}
-                    data-excluded={plate.excluded[i] || undefined}
-                    aria-label={`${position(i)} ${m ? `${m.kind === 'standard' ? '표준' : '시료'} ${label}` : '미배정'}${plate.excluded[i] ? ' 제외됨' : ''}, 흡광도 ${value ?? '없음'}`}
-                    onPointerDown={(e) => {
-                      if (e.button !== 0) return;
-                      stroke.current = {};
-                      paint(i);
-                    }}
-                    onPointerEnter={() => {
-                      if (stroke.current) paint(i);
-                    }}
-                    // Keyboard activation arrives as a click without a pointer press.
-                    onClick={(e) => {
-                      if (e.detail === 0) paint(i);
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      paint(i, { kind: 'erase' });
-                    }}
-                  >
-                    {label && <span className="bf-well-tag">{label}</span>}
-                    <span className="bf-well-value" data-empty={value === null || undefined}>
-                      {value ?? '—'}
-                    </span>
-                  </button>
-                ),
-              ];
-            })}
+        <div className="min-w-0">
+          {editing && (
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-[12px] text-fg-muted" role="group" aria-label="수정할 측정값 위치">
+              <label className="flex items-center gap-1">
+                행
+                <select className={`${inputCls} w-14`} value={Math.floor(focusIndex / plateColumns)} onChange={(e) => {
+                  setFocusIndex(Number(e.target.value) * plateColumns + focusIndex % plateColumns);
+                }}>
+                  {Array.from(plateRows, (row, i) => <option key={row} value={i}>{row}</option>)}
+                </select>
+              </label>
+              <label className="flex items-center gap-1">
+                열
+                <select className={`${inputCls} w-14`} value={focusIndex % plateColumns} onChange={(e) => {
+                  setFocusIndex(Math.floor(focusIndex / plateColumns) * plateColumns + Number(e.target.value));
+                }}>
+                  {Array.from({ length: plateColumns }, (_, i) => <option key={i} value={i}>{i + 1}</option>)}
+                </select>
+              </label>
+              <button className={btnCls} onClick={() => focusWell(focusIndex)}>{position(focusIndex)} 측정값 선택</button>
+            </div>
+          )}
+          <div className="overflow-x-auto pb-1">
+            <div
+              ref={grid}
+              className="bf-plate"
+              role="grid"
+              aria-label="96-well 플레이트"
+              aria-describedby="bf-plate-keys"
+              onKeyDown={onGridKeyDown}
+              onPointerMove={(e) => {
+                if (e.pointerType === 'mouse' || stroke.current?.pointerId !== e.pointerId) return;
+                const well = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-well-index]');
+                if (well && grid.current?.contains(well)) paint(Number(well.dataset.wellIndex), tool);
+              }}
+            >
+              <div className="bf-plate-row" role="row">
+                <span role="columnheader" aria-label="행" />
+                {Array.from({ length: plateColumns }, (_, c) => (
+                  <span key={c} role="columnheader" className="bf-plate-axis">{c + 1}</span>
+                ))}
+              </div>
+              {Array.from(plateRows, (row, r) => (
+                <div key={row} className="bf-plate-row" role="row">
+                  <span role="rowheader" className="bf-plate-axis">{row}</span>
+                  {Array.from({ length: plateColumns }, (_, c) => {
+                    const i = r * plateColumns + c;
+                    const mapping = plate.mappings[i];
+                    const value = plate.values[i];
+                    const label = !mapping ? '' : mapping.kind === 'standard'
+                      ? String(data.standards[mapping.index].conc)
+                      : data.samples[mapping.index].name || `시료 ${mapping.index + 1}`;
+                    const heat = value !== null && Number.isFinite(span) && span > 0 ? (value - low) / span : 0;
+                    const style = mapping ? wellColors(data, mapping) : { '--well-fill': `color-mix(in srgb, var(--pr-fg) ${(2 + heat * 10).toFixed(1)}%, transparent)` } as CSSProperties;
+                    const tabIndex = i === focusIndex ? 0 : -1;
+                    return (
+                      <div key={i} className="bf-plate-cell" role="gridcell">
+                        {editing ? (
+                          <DraftNumber
+                            aria-label={`${position(i)} 흡광도`}
+                            className="bf-well-input"
+                            data-well-index={i}
+                            tabIndex={tabIndex}
+                            onFocus={() => setFocusIndex(i)}
+                            nullable
+                            step="any"
+                            value={value}
+                            onCommit={(reading) => {
+                              const values = plate.values.slice();
+                              values[i] = reading;
+                              commit({ ...data, plate: { ...plate, values } });
+                            }}
+                          />
+                        ) : (
+                          <button
+                            className="bf-well"
+                            style={style}
+                            data-well-index={i}
+                            data-active={(mapping && toolKey === `${mapping.kind}:${mapping.index}`) || undefined}
+                            data-excluded={plate.excluded[i] || undefined}
+                            tabIndex={tabIndex}
+                            aria-label={`${position(i)} ${mapping ? `${mapping.kind === 'standard' ? '표준' : '시료'} ${label}` : '미배정'}${plate.excluded[i] ? ' 제외됨' : ''}, 흡광도 ${value ?? '없음'}`}
+                            onFocus={() => setFocusIndex(i)}
+                            onPointerDown={(e) => {
+                              if (e.button !== 0 || !e.isPrimary) return;
+                              e.currentTarget.focus({ preventScroll: true });
+                              stroke.current = { pointerId: e.pointerId, plate, changed: false };
+                              paint(i, tool);
+                            }}
+                            onPointerEnter={(e) => {
+                              if (stroke.current?.pointerId === e.pointerId) paint(i, tool);
+                            }}
+                            onClick={(e) => {
+                              if (e.detail === 0) paint(i, tool, null);
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              paint(i, { kind: 'erase' }, null);
+                            }}
+                          >
+                            {label && <span className="bf-well-tag">{label}</span>}
+                            <span className="bf-well-value" data-empty={value === null || undefined}>{value ?? '—'}</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>
-      {error && (
-        <p role="alert" className="text-[12.5px] text-danger">
-          {error}
+      {error && <p role="alert" className="text-[12.5px] text-danger">{error}</p>}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p id="bf-plate-keys" className="min-w-0 flex-1 basis-72 text-[12px] leading-relaxed text-fg-muted">
+          {editing
+            ? '행·열을 고르거나 Option+방향키로 이동합니다. Enter로 값을 적용합니다. 빈칸은 0과 다릅니다.'
+            : '클릭·드래그로 배정하고 오른쪽 클릭으로 배정만 해제합니다. 방향키로 이동, Enter·스페이스로 선택한 도구 적용, F2로 측정값 수정.'}
         </p>
-      )}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <p className="min-w-0 flex-1 text-[12px] leading-relaxed text-fg-muted">
-          왼쪽에서 항목을 고르고 well을 클릭하거나 드래그해 칠합니다. 오른쪽 클릭은 배정을 지웁니다. 한 항목에 최대 6칸.
-        </p>
-        <button className={btnCls} aria-pressed={editing} onClick={() => setEditing((on) => !on)}>
+        <button className={btnCls} disabled={!undo} onClick={() => {
+          if (undo && commit({ ...data, plate: { ...plate, ...undo } })) setUndo(null);
+        }}>
+          <RotateCcw size={13} aria-hidden /> well 배정 · 제외 되돌리기
+        </button>
+        <button className={btnCls} aria-pressed={editing} onClick={() => changeMode(!editing)}>
           <PencilLine size={13} aria-hidden />
           {editing ? '값 수정 끝내기' : '측정값 직접 수정'}
         </button>

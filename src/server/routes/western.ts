@@ -1,7 +1,16 @@
 import { Hono } from 'hono';
 import { nanoid } from 'nanoid';
 import { computeBradford, validateBradfordData } from '../../shared/bradford';
-import { createWesternData, defaultLanes, validateWesternData, validateWesternLoading, westernAutoRecord } from '../../shared/western';
+import {
+  WESTERN_UNKNOWN_BRADFORD_CONCENTRATION,
+  createWesternData,
+  hasManualWesternLanes,
+  setDefaultWesternLanes,
+  validateWesternData,
+  validateWesternLoading,
+  westernAutoRecord,
+  westernImportedConcentration,
+} from '../../shared/western';
 import type { WesternData, WesternRunMeta } from '../../shared/western';
 import { db, now, parseJsonColumn } from '../db';
 import { HttpError } from '../http-error';
@@ -51,19 +60,31 @@ function importBradford(data: WesternData, input: unknown): WesternData {
   if (!assay) throw new HttpError(404, 'Bradford 정량을 찾을 수 없습니다');
   const source = validateBradfordData(parseJsonColumn(assay.data, null)),
     result = computeBradford(source);
+  const keepPlacement = hasManualWesternLanes(data);
   const notes: string[] = [];
   for (const index of sampleIndexes) {
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= source.samples.length)
       throw new HttpError(400, '시료 선택이 올바르지 않습니다');
-    const sample = source.samples[index],
-      conc = result.samples[index].stockUgPerUl;
-    data.samples.push({ id: nanoid(12), name: sample.name, concUgPerUl: conc, source: { bradfordId: id, sampleIndex: index } });
-    notes.push(`${sample.name}: ${conc ?? '미정'} µg/µL (희석배수 ${sample.dilution})`);
+    const sample = source.samples[index];
+    const { stockUgPerUl, flags } = result.samples[index];
+    const conc = westernImportedConcentration(stockUgPerUl);
+    data.samples.push({
+      id: nanoid(12),
+      name: sample.name,
+      concUgPerUl: conc,
+      source: {
+        bradfordId: id,
+        sampleIndex: index,
+        assayTitle: assay.title,
+        sampleName: sample.name,
+        importedConcUgPerUl: conc,
+        flags,
+        warnings: conc === stockUgPerUl ? result.warnings : [...result.warnings, WESTERN_UNKNOWN_BRADFORD_CONCENTRATION],
+      },
+    });
+    notes.push(`${sample.name}: ${conc === null ? '농도 미정' : `${conc} µg/µL`} (희석배수 ${sample.dilution})`);
   }
-  data.lanes = defaultLanes(
-    data.samples.map((s) => s.name),
-    data.wells,
-  );
+  if (!keepPlacement) setDefaultWesternLanes(data);
   data.record.r07 = [data.record.r07, `${assay.title}: ${notes.join(', ')}`].filter(Boolean).join('\n');
   return validateWesternData(data);
 }
@@ -101,8 +122,8 @@ western.post('/western', async (c) => {
 });
 western.get('/western/:id', (c) => c.json(view(getRun(c.req.param('id')))));
 western.put('/western/:id', async (c) => {
-  const row = getRun(c.req.param('id')),
-    body = await c.req.json();
+  const body = await c.req.json();
+  const row = getRun(c.req.param('id'));
   const title = body.title === undefined ? row.title : cleanTitle(body.title);
   const performedAt = body.performedAt ?? row.performed_at;
   if (typeof performedAt !== 'string' || !Number.isFinite(Date.parse(performedAt))) throw new HttpError(400, '실험일이 올바르지 않습니다');
@@ -132,8 +153,8 @@ western.delete('/western/:id', (c) => {
   return c.json({ ok: true });
 });
 western.post('/western/:id/import-bradford', async (c) => {
-  const row = getRun(c.req.param('id')),
-    input = await c.req.json();
+  const input = await c.req.json();
+  const row = getRun(c.req.param('id'));
   let data;
   try {
     data = importBradford(view(row).data, input);

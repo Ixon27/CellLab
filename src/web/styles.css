@@ -3,8 +3,8 @@
 @import './workbench.css' layer(components);
 
 /* Semantic experiment/reading status colors, separate from the reference materials. */
-:root {color-scheme:light;--pr-success:#2d8f64;--pr-success-soft:#2d8f641a;--pr-warning:#8a6410;--pr-warning-soft:#a97a141a;--pr-danger:#be5966;--pr-danger-soft:#be59661a;--pr-scrim:#0c101c29;}
-:root[data-theme='dark'] {color-scheme:dark;--pr-success:#8fd3a8;--pr-success-soft:#8fd3a81a;--pr-warning:#e0a21a;--pr-warning-soft:#e0a21a1a;--pr-danger:#ec9ca0;--pr-danger-soft:#ec9ca01a;--pr-scrim:#0c101c60;}
+:root {color-scheme:light;--pr-success:#28794f;--pr-success-soft:#2d8f641a;--pr-warning:#805b09;--pr-warning-soft:#a97a141a;--pr-danger:#a43f50;--pr-danger-fg:#fff;--pr-danger-soft:#be59661a;--pr-scrim:#0c101c29;}
+:root[data-theme='dark'] {color-scheme:dark;--pr-success:#8fd3a8;--pr-success-soft:#8fd3a81a;--pr-warning:#e0b253;--pr-warning-soft:#e0a21a1a;--pr-danger:#ec9ca0;--pr-danger-fg:#20141b;--pr-danger-soft:#ec9ca01a;--pr-scrim:#0c101c60;}
 
 @theme inline {
   --color-canvas: var(--pr-canvas);
@@ -28,6 +28,7 @@
   --color-warning: var(--pr-warning);
   --color-warning-soft: var(--pr-warning-soft);
   --color-danger: var(--pr-danger);
+  --color-danger-fg: var(--pr-danger-fg);
   --color-danger-soft: var(--pr-danger-soft);
   --color-scrim: var(--pr-scrim);
   --shadow-pop: var(--pr-shadow-pop);

@@ -1,3 +1,4 @@
+import type { SampleFlag } from './bradford';
 import {
   DEFAULT_LOADING,
   DEFAULT_TEMED_MULTIPLIER,
@@ -8,6 +9,16 @@ import {
   WESTERN_STEPS,
 } from './western-defaults';
 
+interface WesternBradfordSource {
+  bradfordId: string;
+  sampleIndex: number;
+  assayTitle?: string;
+  sampleName?: string;
+  importedConcUgPerUl?: number | null;
+  flags?: SampleFlag[];
+  warnings?: string[];
+}
+
 export interface WesternData {
   gel: {
     separatingPct: 5 | 8 | 10 | 12 | 15;
@@ -17,9 +28,12 @@ export interface WesternData {
     temedMultiplier: number;
   };
   loading: { proteinUg: number; finalUl: number; sampleBufferX: number };
-  samples: { id: string; name: string; concUgPerUl: number | null; source: { bradfordId: string; sampleIndex: number } | null }[];
+  samples: { id: string; name: string; concUgPerUl: number | null; source: WesternBradfordSource | null }[];
   wells: number;
   lanes: string[];
+  // Keep the original lane strings for old records and exports; null marks a literal label.
+  laneSampleIds: (string | null)[];
+  lanesEdited: boolean;
   membranes: number;
   antibodies: {
     id: string;
@@ -107,6 +121,45 @@ export function defaultLanes(sampleNames: string[], wells = 10): string[] {
   while (lanes.length < wells) lanes.push('(빈 칸)');
   return lanes;
 }
+
+export function setDefaultWesternLanes(data: WesternData, wells = data.wells) {
+  data.wells = wells;
+  data.lanes = defaultLanes(data.samples.map((sample) => sample.name), wells);
+  data.laneSampleIds = data.lanes.map((_, i) => data.samples[i - 2]?.id ?? null);
+  data.lanesEdited = false;
+}
+
+export function hasManualWesternLanes(data: WesternData): boolean {
+  if (data.lanesEdited) return true;
+  // A new sample may not have been placed yet. Compare only the placed samples in sample order.
+  const placed = new Set(data.laneSampleIds);
+  const samples = data.samples.filter((sample) => placed.has(sample.id));
+  const expected = defaultLanes(samples.map((sample) => sample.name), data.wells);
+  return data.lanes.length !== expected.length ||
+    data.lanes.some((label, i) => label !== expected[i] || data.laneSampleIds[i] !== (samples[i - 2]?.id ?? null));
+}
+
+export function renameWesternSample(data: WesternData, index: number, name: string) {
+  const sample = data.samples[index];
+  sample.name = name;
+  data.laneSampleIds.forEach((sampleId, i) => {
+    if (sampleId === sample.id) data.lanes[i] = name;
+  });
+}
+
+function readLaneSampleIds(raw: unknown, lanes: string[], samples: WesternData['samples']): WesternData['laneSampleIds'] {
+  if (raw !== undefined) {
+    if (!Array.isArray(raw) || raw.length !== lanes.length) throw new Error('레인 연결 정보가 올바르지 않습니다');
+    const ids = new Set(samples.map((sample) => sample.id));
+    return raw.map((id) => id === null || !ids.has(text(id, 120)) ? null : id);
+  }
+  const unique = new Map<string, string | null>();
+  for (const sample of samples) {
+    if (sample.name.trim() && !['(빈 칸)', 'Ladder'].includes(sample.name.trim()))
+      unique.set(sample.name, unique.has(sample.name) ? null : sample.id);
+  }
+  return lanes.map((label) => unique.get(label) ?? null);
+}
 export function createWesternData(): WesternData {
   return {
     gel: { separatingPct: 10, separatingScale: 10, stackingScale: 5, batches: 1, temedMultiplier: DEFAULT_TEMED_MULTIPLIER },
@@ -114,6 +167,8 @@ export function createWesternData(): WesternData {
     samples: [],
     wells: 10,
     lanes: defaultLanes([]),
+    laneSampleIds: Array(10).fill(null),
+    lanesEdited: false,
     membranes: 1,
     antibodies: [],
     steps: Object.fromEntries(WESTERN_STEPS.map((s) => [s.id, { done: false, doneAt: null, note: '' }])),
@@ -139,6 +194,30 @@ function date(v: unknown): string | null {
   const s = text(v, 80);
   if (!Number.isFinite(Date.parse(s))) throw new Error('시각 입력이 올바르지 않습니다');
   return s;
+}
+
+export const WESTERN_UNKNOWN_BRADFORD_CONCENTRATION = 'Western에서 기록할 수 없는 원액 농도입니다. 농도 미정으로 가져옵니다.';
+export function westernImportedConcentration(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) && value >= 0 && value <= 1e9 ? value : null;
+}
+
+const bradfordFlags: Record<SampleFlag, true> = { above_range: true, below_range: true, high_cv: true, no_root: true, no_data: true };
+function readBradfordSource(raw: unknown): WesternBradfordSource | null {
+  if (raw === null) return null;
+  const source = object(raw);
+  return {
+    bradfordId: text(source.bradfordId, 120),
+    sampleIndex: num(source.sampleIndex, 0, 95, true),
+    ...(source.assayTitle !== undefined && { assayTitle: text(source.assayTitle, 200) }),
+    ...(source.sampleName !== undefined && { sampleName: text(source.sampleName, 200) }),
+    ...(source.importedConcUgPerUl !== undefined && {
+      importedConcUgPerUl: source.importedConcUgPerUl === null ? null : num(source.importedConcUgPerUl, 0, 1e9),
+    }),
+    ...(Array.isArray(source.flags) && {
+      flags: source.flags.filter((flag): flag is SampleFlag => typeof flag === 'string' && Object.hasOwn(bradfordFlags, flag)),
+    }),
+    ...(Array.isArray(source.warnings) && { warnings: source.warnings.map((warning) => text(warning)) }),
+  };
 }
 export function validateWesternData(raw: unknown): WesternData {
   const r = object(raw),
@@ -170,17 +249,18 @@ export function validateWesternData(raw: unknown): WesternData {
     },
     loading: validateWesternLoading(r.loading),
     samples: r.samples.map((v) => {
-      const s = object(v),
-        source = s.source === null ? null : object(s.source);
+      const s = object(v);
       return {
         id: text(s.id, 120),
         name: text(s.name, 200),
         concUgPerUl: s.concUgPerUl === null ? null : num(s.concUgPerUl, 0, 1e9),
-        source: source ? { bradfordId: text(source.bradfordId, 120), sampleIndex: num(source.sampleIndex, 0, 95, true) } : null,
+        source: readBradfordSource(s.source),
       };
     }),
     wells: num(r.wells, 10, 15, true),
     lanes: r.lanes.map((v) => text(v, 200)),
+    laneSampleIds: [],
+    lanesEdited: r.lanesEdited === true,
     membranes: num(r.membranes, 1, 100, true),
     antibodies: r.antibodies.map((v) => {
       const a = object(v);
@@ -207,6 +287,7 @@ export function validateWesternData(raw: unknown): WesternData {
     record: Object.fromEntries(WESTERN_RECORD_FIELDS.filter((f) => record[f.key] !== undefined).map((f) => [f.key, text(record[f.key])])),
     notes: text(r.notes, 50000),
   };
+  result.laneSampleIds = readLaneSampleIds(r.laneSampleIds, result.lanes, result.samples);
   return result;
 }
 export function westernAutoRecord(d: WesternData): Record<string, string> {
