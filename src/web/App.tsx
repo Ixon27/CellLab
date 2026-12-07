@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Link, Route, Switch, useLocation } from 'wouter';
 import {
   BookOpen,
@@ -26,6 +26,7 @@ import { CellSidebarCultures, followSidebarSelection } from './components/CellSi
 import { btnCls, iconBtnCls } from './components/Dialog';
 import { OnboardingDialog } from './components/OnboardingDialog';
 import { SettingsDialog } from './components/SettingsDialog';
+import type { ProviderFocus } from './components/ProviderConnections';
 import { isMac, SETTINGS_SHORTCUT } from './labels';
 import { toggleTheme, useResolvedTheme } from './state/theme';
 import { GlassProvider, useGlassRegion } from './state/glass';
@@ -56,7 +57,11 @@ function ThemeToggle() {
   );
 }
 
-function Header({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onToggleSidebar(): void }) {
+function Header({ sidebarOpen, sidebarToggle, onToggleSidebar }: {
+  sidebarOpen: boolean;
+  sidebarToggle: RefObject<HTMLButtonElement>;
+  onToggleSidebar(): void;
+}) {
   const toolbar = useGlassRegion('toolbar');
   const sidebarAction = sidebarOpen ? '사이드바 접기' : '사이드바 펼치기';
   const [location] = useLocation();
@@ -64,6 +69,15 @@ function Header({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onTogg
   const q = /^\/cells(?:\/|$)/i.test(location) ? search.get('q') ?? '' : '';
   const section = NAV.find((item) => item.href !== '/' && location.startsWith(item.href))?.label ?? '대시보드';
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [providerFocus, setProviderFocus] = useState<ProviderFocus>();
+  useEffect(() => {
+    const openProvider = (event: Event) => {
+      setProviderFocus({ engine: (event as CustomEvent<ProviderFocus['engine']>).detail });
+      setSettingsOpen(true);
+    };
+    window.addEventListener('celllab-open-provider-settings', openProvider);
+    return () => window.removeEventListener('celllab-open-provider-settings', openProvider);
+  }, []);
   useEffect(() => window.cellLabDesktop?.onOpenSettings(() => setSettingsOpen(true)), []);
   // The macOS app menu owns ⌘,; the Windows window has no menu bar, so the page handles Ctrl+,.
   useEffect(() => {
@@ -80,7 +94,7 @@ function Header({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onTogg
   return (
     <header className="app-header app-drag relative z-40 flex shrink-0 items-center">
       <div className="cell-titlebar-tools">
-        <button type="button" className={iconBtnCls} aria-label={sidebarAction} title={sidebarAction}
+        <button ref={sidebarToggle} type="button" className={iconBtnCls} aria-label={sidebarAction} title={sidebarAction}
           aria-expanded={sidebarOpen} aria-controls="cell-sidebar" onClick={onToggleSidebar}>
           <PanelLeft size={16} aria-hidden />
         </button>
@@ -92,18 +106,18 @@ function Header({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onTogg
           title="세포주 검색"
         >
           <Search size={15} aria-hidden />
-          {sidebarOpen && <span>세포주 검색</span>}
+          <span>세포주 검색</span>
         </Link>
       </div>
       <div className="cell-titlebar-main">
-        <Link href="/" className="text-[12px] text-fg-muted">
+        <Link href="/" className="cell-titlebar-home shrink-0 text-xs text-fg-muted">
           CellLab
         </Link>
-        <ChevronRight size={12} className="text-fg-dim" aria-hidden />
-        <span className="text-[12px]">{section}</span>
+        <ChevronRight size={12} className="cell-titlebar-separator shrink-0 text-fg-dim" aria-hidden />
+        <span className="min-w-0 truncate text-xs">{section}</span>
         <div className="flex-1" />
         <div ref={toolbar} role="group" aria-label="앱 도구" className="cell-app-tools no-drag">
-          <AiPicker onOpenSettings={() => setSettingsOpen(true)} />
+          <AiPicker />
           <ThemeToggle />
           <button
             className={iconBtnCls}
@@ -115,7 +129,10 @@ function Header({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onTogg
           </button>
         </div>
       </div>
-      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && <SettingsDialog providerFocus={providerFocus} onClose={() => {
+        setSettingsOpen(false);
+        setProviderFocus(undefined);
+      }} />}
     </header>
   );
 }
@@ -163,6 +180,7 @@ function Sidebar({ open }: { open: boolean }) {
   const libraryHref = cellHref('/cells', q);
   const selectedNode = selectedLine ? search.get('node') : null;
   const lineCulturesId = useId();
+  const lineHeadingId = useId();
   const { data: lines, error, loading, reload } = useApiResource<CellLineListItem[]>('/api/cell-lines');
   const previousLocation = useRef<string | null>(location);
   useEffect(() => {
@@ -195,9 +213,9 @@ function Sidebar({ open }: { open: boolean }) {
       <nav aria-label="주 메뉴" className="cell-sidebar-nav">
         {MAIN_NAV.map(navLink)}
       </nav>
-      {open && <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain border-t border-line px-2.5 py-3">
+      {open && <nav aria-labelledby={lineHeadingId} className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain border-t border-line px-2.5 py-3">
         <div className="mb-1.5 flex items-center justify-between px-2.5">
-          <p className="workbench-eyebrow">세포주</p>
+          <p id={lineHeadingId} className="workbench-eyebrow">등록 세포주</p>
           <Link
             href={cellHref('/cells', q, { action: 'register' })}
             replace={inLibrary}
@@ -221,10 +239,13 @@ function Sidebar({ open }: { open: boolean }) {
               >
                 <ChevronRight size={12} aria-hidden style={{ transform: expanded === line.id ? 'rotate(90deg)' : undefined }} />
               </button>
-              <Link href={cellHref(`/cells/${line.id}`, q)} className="workbench-nav" title={line.name} aria-current={selectedLine === line.id ? 'page' : undefined}>
+              <Link href={cellHref(`/cells/${line.id}`, q)} className="workbench-nav" title={line.name}
+                aria-current={selectedLine === line.id ? selectedNode ? 'location' : 'page' : undefined}>
                 <Folder size={15} strokeWidth={1.6} aria-hidden />
                 <span className="min-w-0 flex-1 truncate">{line.name}</span>
-                <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums text-fg-dim">활성 {line.activeCultures}</span>
+                <span className={`text-xs tabular-nums text-fg-muted ${line.activeCultures ? 'shrink-0' : 'sr-only'}`}>
+                  <span className="sr-only">활성 배양 </span>{line.activeCultures}<span className="sr-only">개</span>
+                </span>
               </Link>
             </div>
             <div id={`${lineCulturesId}-${line.id}`} hidden={expanded !== line.id}>
@@ -247,7 +268,7 @@ function Sidebar({ open }: { open: boolean }) {
             목록을 불러오지 못했습니다. <button type="button" className="underline" onClick={reload}>다시 시도</button>
           </p>
         )}
-      </div>}
+      </nav>}
       <nav aria-label="실험실 자료" className="cell-sidebar-nav mt-auto border-t border-line">
         {open && <p className="workbench-eyebrow px-2.5 pb-1">자료</p>}
         {RESOURCE_NAV.map(navLink)}
@@ -265,10 +286,39 @@ export function App() {
   return <GlassProvider pathname={pathname}><CellShell /></GlassProvider>;
 }
 
+const COMPACT_SIDEBAR_QUERY = '(max-width: 840px)';
+
 function CellShell() {
   const [sectionDock, setSectionDock] = useState<HTMLDivElement | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [wideSidebarOpen, setWideSidebarOpen] = useState(true);
+  const [compactSidebarOpen, setCompactSidebarOpen] = useState(false);
+  const [compactSidebar, setCompactSidebar] = useState(() => matchMedia(COMPACT_SIDEBAR_QUERY).matches);
+  const sidebarOpen = compactSidebar ? compactSidebarOpen : wideSidebarOpen;
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
+  const [location] = useLocation();
+  const search = useCellSearch();
+  const node = search.get('node');
+  const action = search.get('action');
+  const focus = search.get('focus');
+  const dismissCompactSidebar = useCallback((restoreFocus: boolean) => {
+    const toggle = sidebarToggle.current;
+    if (restoreFocus && toggle?.getAttribute('aria-expanded') === 'true' &&
+      document.getElementById('cell-sidebar')?.contains(document.activeElement)) {
+      toggle.focus();
+    }
+    setCompactSidebarOpen(false);
+  }, []);
+  useEffect(() => {
+    const media = matchMedia(COMPACT_SIDEBAR_QUERY);
+    const sync = () => setCompactSidebar(media.matches);
+    media.addEventListener('change', sync);
+    sync();
+    return () => media.removeEventListener('change', sync);
+  }, []);
+  useLayoutEffect(() => {
+    dismissCompactSidebar(compactSidebar);
+  }, [action, compactSidebar, dismissCompactSidebar, focus, location, node]);
   const [setupError, setSetupError] = useState<string | null>(null);
   const loadSetup = useCallback(async () => {
     if (!window.cellLabDesktop) return;
@@ -287,8 +337,19 @@ function CellShell() {
     <ToastProvider>
       <EditTransitionGate />
       <WesternTimerHost />
-      <div className="cell-shell flex h-full flex-col" data-sidebar={sidebarOpen ? 'expanded' : 'collapsed'}>
-        <Header sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen((open) => !open)} />
+      <div
+        className="cell-shell flex h-full flex-col"
+        data-sidebar={sidebarOpen ? 'expanded' : 'collapsed'}
+        data-compact={compactSidebar || undefined}
+        onKeyDown={event => {
+          if (!compactSidebarOpen || event.key !== 'Escape' || event.defaultPrevented ||
+            !event.currentTarget.contains(event.target as Node)) return;
+          event.preventDefault();
+          dismissCompactSidebar(true);
+        }}
+      >
+        <Header sidebarOpen={sidebarOpen} sidebarToggle={sidebarToggle}
+          onToggleSidebar={() => (compactSidebar ? setCompactSidebarOpen : setWideSidebarOpen)(open => !open)} />
         {setupError && (
           <div role="alert" className="border-b border-danger/30 bg-danger-soft px-4 py-2 text-[13px] text-danger">
             {setupError}{' '}

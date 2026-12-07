@@ -18,6 +18,7 @@ function stock(id: string, remaining: number, fields: Partial<LotDto> = {}): Lot
 
 function readout(lots: LotDto[], depletedId: string | null = null) {
   return parse(renderToStaticMarkup(createElement(StockInventory, {
+    headingId: 'cell-stock-inventory',
     lots,
     selectedId: depletedId,
     historySelection: depletedId,
@@ -29,6 +30,15 @@ function readout(lots: LotDto[], depletedId: string | null = null) {
 const exhaustedToggle = '[aria-controls][aria-expanded]';
 
 describe('동결 바이알 재고', () => {
+  it('offers a named focus destination even when the inventory is empty', () => {
+    const page = readout([]);
+    const inventory = page.querySelector('section[aria-labelledby]');
+    const heading = inventory?.querySelector(`#${inventory.getAttribute('aria-labelledby')}`);
+    expect(heading?.textContent).toBe('동결 · stock 재고');
+    expect(heading?.getAttribute('tabindex')).toBe('-1');
+    expect(inventory?.textContent).toContain('등록된 동결 재고가 없습니다.');
+  });
+
   it('leads with name, location and remaining count without losing recovery status or initial quantity', () => {
     const page = readout([
       stock('동결 A', 123_456_700, { passage: 0, origin: 'frozen', location: '탱크 2 · 랙 C', recovery: { status: 'poor', observedAt: at, note: '보존된 기록' } }),

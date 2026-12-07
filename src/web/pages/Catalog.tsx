@@ -72,9 +72,9 @@ export function Catalog() {
         note={<>기록 입력창의 드롭다운에 표시되는 이름입니다. 제조사나 카탈로그 번호 등 실제 사양은 <Link href="/lab-products" className="text-accent hover:underline">제품·용품</Link>에서 관리하세요.</>}
       />
       <div className="max-w-3xl">
-        <div role="tablist" aria-label="분류" className="flex flex-wrap gap-1.5">
+        <div role="group" aria-label="입력 선택지 분류" className="flex flex-wrap gap-1.5">
           {CATALOG_CATEGORIES.map((c) => (
-            <button key={c} role="tab" aria-selected={c === category} className={chipCls(c === category)} onClick={() => {
+            <button key={c} type="button" aria-pressed={c === category} className={chipCls(c === category)} onClick={() => {
               if (c !== category) {
                 setRead(null);
                 setCategory(c);
@@ -117,19 +117,15 @@ export function Catalog() {
             <li className="px-4 py-3 text-[13px] text-fg-muted">이 분류에 등록된 항목이 없습니다.</li>
           ) : null}
           {items?.map((item) => (
-            <li key={item.id} className={`flex items-center gap-3 px-4 py-2 ${item.hidden ? 'opacity-55' : ''}`}>
-              <span className="min-w-0 flex-1 truncate text-[13.5px] text-fg">
+            <li key={item.id} className="flex items-center gap-2 px-4 py-2">
+              <span className="min-w-0 flex-1 text-[13.5px] font-medium text-fg wrap-anywhere">
                 {item.label}
                 {category === 'vessel' && VESSEL_AREA_CM2[item.label] !== undefined && (
-                  <span className="ml-2 text-[12px] text-fg-dim">{VESSEL_AREA_CM2[item.label]} cm²</span>
+                  <span className="ml-2 whitespace-nowrap text-[12px] font-normal text-fg-muted">{VESSEL_AREA_CM2[item.label]} cm²</span>
                 )}
               </span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[11px] ${item.builtin ? 'bg-sunken text-fg-muted' : 'bg-accent-soft text-accent'}`}
-              >
-                {item.builtin ? '기본' : '사용자'}
-              </span>
-              {item.hidden && <span className="text-[11px] text-fg-muted">숨김</span>}
+              {!item.builtin && <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] text-accent">사용자</span>}
+              {item.hidden && <span className="shrink-0 rounded-full bg-sunken px-2 py-0.5 text-[11px] text-fg-muted">숨김</span>}
               <button
                 className={smallIconBtnCls}
                 disabled={busy}

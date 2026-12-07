@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readableViewport, reframeViewport } from '../src/web/cells/lineage-viewport';
+import { overviewSelection, readableViewport, reframeViewport } from '../src/web/cells/lineage-viewport';
 
 const inline = { width: 620, height: 360 };
 const focus = { width: 1420, height: 760 };
@@ -33,5 +33,16 @@ describe('lineage viewport', () => {
     const restored = reframeViewport(saved, inline, narrow, after.x - before.x, after.y - before.y);
     expect(screenPoint(before, saved)).toEqual({ x: 160, y: 90 });
     expect(screenPoint(after, restored)).toEqual({ x: 50, y: 60 });
+  });
+
+  it('tracks the selected marker even at an extreme fit scale and avoids clipping its label at the top', () => {
+    const node = { x: 4300, y: 1120 };
+    const viewport = { x: 190, y: 2, zoom: 0.025 };
+    const marker = overviewSelection(node, 104, viewport, inline);
+    expect(marker).toEqual({ x: 297.5, y: 30, labelY: 39.3, below: true });
+
+    const panned = overviewSelection(node, 104, { ...viewport, x: 100, y: 102 }, inline);
+    expect(panned).toEqual({ x: 207.5, y: 130, labelY: 120.7, below: false });
+    expect(overviewSelection(node, 104, { ...viewport, x: -120 }, inline)).toBeNull();
   });
 });

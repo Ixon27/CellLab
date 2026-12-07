@@ -78,6 +78,15 @@ it('활성 배양의 실제 0%와 관찰 날짜·두 알림을 보존하고 미�
   expect(second.textContent).not.toContain('알림 없음');
 });
 
+it('모두 일반이면 구분 제목을 생략하고 모두 확인 대상이면 확인 제목을 유지한다', () => {
+  for (const alerts of [false, true]) {
+    const page = parse(renderDashboard([], [{ id: 'A', observation: null, alerts }]));
+    const panel = page.querySelector('[aria-labelledby="dashboard-active-cultures"]')!;
+    expect(panel.querySelector('h3')?.textContent).toBe(alerts ? '확인할 배양' : undefined);
+    expect(panel.querySelector('a[href*="node=A"]')?.textContent).toBe('보관 기록 A');
+  }
+});
+
 it('1–2개 남은 재고와 소진 이력의 링크를 겹치지 않게 구분한다', () => {
   const section = parse(renderDashboard([], [], [0, 1, 2])).querySelector('[aria-labelledby=\"dashboard-stock\"]')!;
   const history = section.querySelector('details')!;

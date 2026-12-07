@@ -1,7 +1,9 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { appendModels, parseCliVersion } from '../src/server/llm/models';
 import type { ModelChoice } from '../src/shared/models';
 import { catalogModel, cliUpdateAvailable, preferredEffort, resolveEffort } from '../src/shared/models';
+import { createModelPreferences, providerConnectionLabel, type ModelPatch } from '../src/web/state/models';
+import type { Settings } from '../src/web/types';
 
 it('keeps Claude effort levels only for models that support effort', () => {
   const models: ModelChoice[] = [];
@@ -83,4 +85,73 @@ it('flags a CLI update only when the published release is numerically newer', ()
   expect(cliUpdateAvailable('2.1.306', null)).toBe(false);
   expect(cliUpdateAvailable(null, '2.1.332')).toBe(false);
   expect(cliUpdateAvailable('2.1.306-beta.1', '2.1.332')).toBe(false);
+});
+
+const stored: Settings = {
+  engine: 'claude',
+  claude: { quickModel: 'saved-model', quickEffort: 'low', heavyModel: 'saved-deep', heavyEffort: 'high' },
+  codex: { quickModel: '', quickEffort: 'low', heavyModel: '', heavyEffort: 'high' },
+  contactEmail: '',
+  onboardingDone: true,
+};
+
+it('rolls back a failed optimistic save and retries the exact patch once after reopening', async () => {
+  const attempted = { claude: { quickModel: 'new-model', quickEffort: 'high' } };
+  const saved = { ...stored, claude: { ...stored.claude, ...attempted.claude } };
+  const write = vi.fn(async (_patch: ModelPatch) => saved).mockRejectedValueOnce(new Error('Disk unavailable'));
+  const preferences = createModelPreferences(async () => stored, write, vi.fn());
+  await preferences.load();
+  const close = preferences.subscribe(vi.fn());
+  const saving = preferences.change('claude:quick', attempted);
+  expect(preferences.getSnapshot().settings?.claude.quickModel).toBe('new-model');
+  close();
+  await saving;
+
+  await preferences.load();
+  expect(preferences.getSnapshot().settings?.claude).toEqual(stored.claude);
+  expect(preferences.getSnapshot().failures.get('claude:quick')?.message).toBe('Disk unavailable');
+
+  await Promise.all([preferences.retry('claude:quick'), preferences.retry('claude:quick')]);
+  expect(write.mock.calls).toEqual([[attempted], [attempted]]);
+  expect(preferences.getSnapshot().settings?.claude).toEqual(saved.claude);
+  expect(preferences.getSnapshot().failures.has('claude:quick')).toBe(false);
+});
+
+it('never restores a failed choice over a newer selection made while the write was pending', async () => {
+  const older = { claude: { quickModel: 'older' } };
+  const newer = { claude: { quickModel: 'newer' } };
+  const write = vi.fn(async (_patch: ModelPatch) => ({ ...stored, claude: { ...stored.claude, ...newer.claude } }))
+    .mockRejectedValueOnce(new Error('First write failed'));
+  const preferences = createModelPreferences(async () => stored, write, vi.fn());
+  await preferences.load();
+  void preferences.change('claude:quick', older);
+  await preferences.change('claude:quick', newer);
+  await preferences.retry('claude:quick');
+  expect(write.mock.calls).toEqual([[older], [newer]]);
+  expect(preferences.getSnapshot().settings?.claude.quickModel).toBe('newer');
+  expect(preferences.getSnapshot().failures.has('claude:quick')).toBe(false);
+});
+
+it('waits for a reopen read before retrying and does not overwrite a newly saved value', async () => {
+  const newer = { ...stored, claude: { ...stored.claude, quickModel: 'changed-outside-picker' } };
+  const read = vi.fn(async () => newer).mockResolvedValueOnce(stored);
+  const write = vi.fn(async (_patch: ModelPatch) => stored).mockRejectedValueOnce(new Error('Save failed'));
+  const preferences = createModelPreferences(read, write, vi.fn());
+  await preferences.load();
+  await preferences.change('claude:quick', { claude: { quickModel: 'failed-model' } });
+  const reopening = preferences.load();
+  const retrying = preferences.retry('claude:quick');
+  await Promise.all([reopening, retrying]);
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(preferences.getSnapshot().settings?.claude.quickModel).toBe('changed-outside-picker');
+  expect(preferences.getSnapshot().failures.has('claude:quick')).toBe(false);
+});
+
+it('distinguishes a CLI install and an unverified login from a confirmed login', () => {
+  const status = { installed: true, canInstall: true, operation: null };
+  const base = { error: null, actionErrors: {}, busy: false, loading: false };
+  expect(providerConnectionLabel({ ...base, status: { ...status, auth: 'disconnected' } })).toBe('CLI 설치됨 · 로그인 필요');
+  expect(providerConnectionLabel({ ...base, status: { ...status, auth: 'unknown' } })).toBe('CLI 설치됨 · 로그인 확인 불가');
+  expect(providerConnectionLabel({ ...base, status: { ...status, auth: 'connected' } })).toBe('CLI 설치됨 · 로그인 확인됨');
+  expect(providerConnectionLabel({ ...base, status: { ...status, auth: 'connected' }, error: 'Offline' })).toBe('연결 상태 확인 실패');
 });

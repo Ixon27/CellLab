@@ -47,6 +47,8 @@ export function ComparisonTable({ report, onProfileCreated }: { report: Literatu
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const posting = useRef(false);
+  const comparison = useRef<HTMLDivElement>(null);
+  const comparisonCorner = useRef<HTMLTableCellElement>(null);
   const review = useRef<HTMLFieldSetElement>(null);
   const toast = useToast();
   const [popover, setPopover] = useState<{ title: string; name: string; source: ReportSource; ids: string[] } | null>(null);
@@ -57,6 +59,20 @@ export function ComparisonTable({ report, onProfileCreated }: { report: Literatu
   useLayoutEffect(() => {
     if (focusInvalid) document.getElementById(focusInvalid.id)?.focus();
   }, [focusInvalid]);
+
+  useLayoutEffect(() => {
+    const region = comparison.current;
+    const corner = comparisonCorner.current;
+    if (!region || !corner) return;
+    const measure = () => {
+      region.style.setProperty('--comparison-header-height', `${corner.offsetHeight}px`);
+      region.style.setProperty('--comparison-field-width', `${corner.offsetWidth}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(corner);
+    return () => observer.disconnect();
+  }, []);
   function choose(key: CultureFieldKey, choice: FieldChoice | null) {
     setChoices((old) => {
       const next = { ...old };
@@ -148,43 +164,75 @@ export function ComparisonTable({ report, onProfileCreated }: { report: Literatu
     );
   };
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       <p className="rounded-lg bg-sunken p-3 text-xs text-fg-muted">
         표의 값은 각 자료가 보고한 내용이며 정답이나 합의가 아닙니다. 단위가 다르면 같은 값으로 합치지 않습니다. 채택할 값은 직접 선택하고 사유를 적어야 하며,
         선택하지 않은 항목은 배양 조건에 들어가지 않습니다.
       </p>
-      <div className="cell-comparison-scroll rounded-xl border border-line" tabIndex={0} role="region" aria-label="문헌과 분양처의 보고값 비교 표">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p id={`${uid}-comparison-scroll-help`} className="text-xs text-fg-muted">
+          표를 가로·세로로 이동할 수 있습니다. 표에 초점을 두고 방향키로 이동하거나 Esc로 검토 영역에 건너뛰세요.
+        </p>
+        <button type="button" className="rounded text-xs font-medium text-accent underline" onClick={() => review.current?.focus()}>
+          비교 표 건너뛰고 채택 검토로
+        </button>
+      </div>
+      <div ref={comparison} className="cell-comparison-scroll rounded-xl border border-line" tabIndex={0} role="region"
+        aria-label="문헌과 분양처의 보고값 비교 표" aria-describedby={`${uid}-comparison-scroll-help`}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            event.preventDefault();
+            review.current?.focus();
+          }
+        }}>
         <table className="w-full text-sm">
           <thead>
-            <tr className="bg-sunken">
-              <th scope="col" className="cell-comparison-field p-2 sm:p-3">항목</th>
-              <th scope="col" className="p-3 min-w-44">문헌에서 보고된 값</th>
-              {report.sources.map((s) => {
-                const ctx = sourceContextOf(s);
-                return (
-                  <th scope="col" key={s.key} className={`p-3 min-w-56 max-w-80 break-words ${s.status !== 'ok' ? 'text-fg-dim bg-sunken' : ''}`}>
-                    <div>{sourceNames.get(s.key)}</div>
-                    <div className="text-xs font-normal">{SOURCE_STATUS_LABELS[s.status]}</div>
-                    {s.status !== 'ok' && <p className="text-xs font-normal">{s.error ?? SOURCE_STATUS_LABELS[s.status]}</p>}
-                    {s.status === 'ok' && (
-                      <div className="mt-1 space-y-0.5 text-xs font-normal text-fg-muted">
-                        <div>
-                          {TARGET_CELL_LABELS[ctx.targetCell.status]}
-                          {evidenceButton('대상 세포 근거', s, ctx.targetCell.evidenceIds)}
-                        </div>
-                        <div>
-                          {SUPPLY_LABELS[ctx.supplyOrigin.status]}
-                          {evidenceButton('공급처 근거', s, ctx.supplyOrigin.evidenceIds)}
-                        </div>
-                      </div>
-                    )}
-                  </th>
-                );
-              })}
-              <th scope="col" className="p-3 min-w-32">직접 입력</th>
+            <tr>
+              <th ref={comparisonCorner} scope="col" className="cell-comparison-field p-2 sm:p-3">항목</th>
+              <th scope="col" className="min-w-44 px-3 py-2">문헌에서 보고된 값</th>
+              {report.sources.map((source, index) => (
+                <th scope="col" key={source.key} className="min-w-56 max-w-64 px-3 py-2 text-left align-top">
+                  <span className="line-clamp-2 wrap-anywhere" title={sourceNames.get(source.key)}>
+                    <span className="mr-1.5 text-xs font-medium text-fg-muted tabular-nums">{index + 1}.</span>
+                    {sourceNames.get(source.key)}
+                  </span>
+                  <span className="mt-0.5 block text-xs font-normal text-fg-muted">{SOURCE_STATUS_LABELS[source.status]}</span>
+                </th>
+              ))}
+              <th scope="col" className="min-w-32 px-3 py-2">직접 입력</th>
             </tr>
           </thead>
           <tbody>
+            {report.sources.length > 0 && (
+              <tr className="bg-sunken align-top">
+                <th scope="row" className="cell-comparison-field p-2 sm:p-3">출처 정보</th>
+                <td />
+                {report.sources.map((s) => {
+                  const ctx = sourceContextOf(s);
+                  return (
+                    <td key={s.key} className="max-w-64 p-3 text-xs wrap-anywhere">
+                      <p className="font-medium">{sourceNames.get(s.key)}</p>
+                      {s.status !== 'ok' && s.error && s.error !== SOURCE_STATUS_LABELS[s.status] && (
+                        <p className="mt-1 text-fg-muted">{s.error}</p>
+                      )}
+                      {s.status === 'ok' && (
+                        <div className="mt-1 space-y-0.5 text-fg-muted">
+                          <div>
+                            {TARGET_CELL_LABELS[ctx.targetCell.status]}
+                            {evidenceButton('대상 세포 근거', s, ctx.targetCell.evidenceIds)}
+                          </div>
+                          <div>
+                            {SUPPLY_LABELS[ctx.supplyOrigin.status]}
+                            {evidenceButton('공급처 근거', s, ctx.supplyOrigin.evidenceIds)}
+                          </div>
+                        </div>
+                      )}
+                    </td>
+                  );
+                })}
+                <td />
+              </tr>
+            )}
             {CULTURE_FIELDS.map((def) => {
               const summary = reportedValues(report.sources, def.key);
               const choice = choices[def.key];
@@ -203,7 +251,7 @@ export function ComparisonTable({ report, onProfileCreated }: { report: Literatu
                   />
                 );
               return (
-                <tr key={def.key} className="border-t border-line align-top">
+                <tr key={def.key} className="align-top">
                   <th scope="row" className="cell-comparison-field p-2 sm:p-3">
                     {def.label}
                     {def.unit && <span className="text-fg-muted"> ({def.unit})</span>}
@@ -265,7 +313,7 @@ export function ComparisonTable({ report, onProfileCreated }: { report: Literatu
           </tbody>
         </table>
       </div>
-      <fieldset ref={review} disabled={saving} className="grid min-w-0 gap-3" aria-label="채택 항목 검토">
+      <fieldset ref={review} tabIndex={-1} disabled={saving} className="cell-adoption-card grid min-w-0 gap-3" aria-label="채택 항목 검토">
         <legend className="mb-2 text-sm font-semibold">채택 항목 검토 · {selectedDefs.length}개</legend>
         {!selectedDefs.length && <p className="text-xs text-fg-muted">자동으로 선택된 항목은 없습니다. 비교 표에서 채택할 값 또는 직접 입력을 선택하세요.</p>}
         {selectedDefs.map((def) => {

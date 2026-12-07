@@ -17,12 +17,11 @@ import { api } from '../api';
 import { Dialog, btnCls, iconBtnCls, inputCls, primaryBtnCls, smallIconBtnCls, solidDangerBtnCls } from '../components/Dialog';
 import { DraftNumber } from '../components/DraftNumber';
 import { bradfordHandoff, flagLabels } from '../components/bradford-workspace';
-import { ProtocolPreview } from '../components/ProtocolPreview';
 import { PlotFrame } from '../components/PlotFrame';
 import { useToast } from '../components/Toast';
 import { BradfordMeasure, BradfordPlateMap, plateWells, sampleHue } from '../components/BradfordPlate';
 import { BradfordLoading } from '../components/BradfordLoading';
-import { LoadError, SaveStatus, StepRail, StepSection, type SaveState, type WorkflowStep } from '../components/Workbench';
+import { LoadError, SaveStatus, StepRail, StepSection, WorkflowProtocol, type SaveState, type WorkflowStep } from '../components/Workbench';
 import { useApiResource } from '../state/useApiResource';
 import { usePendingEdit } from '../state/edit-transition';
 import { useResolvedTheme } from '../state/theme';
@@ -36,8 +35,6 @@ interface Detail {
 interface Protocol {
   id: string;
   title: string;
-  body_md?: string;
-  bodyMd?: string;
 }
 type Removal = { name: string; description: string; apply(): void | Promise<void> };
 const numberText = (value: number | null | undefined, digits = 4) =>
@@ -116,9 +113,7 @@ export function BradfordEditor({ id }: { id: string }) {
   const [lines, setLines] = useState<CellLineListItem[]>([]),
     [lineId, setLineId] = useState(''),
     [cultures, setCultures] = useState<CellLineDetailDto['cultures']>([]);
-  const [protocols, setProtocols] = useState<Protocol[]>([]),
-    [protocol, setProtocol] = useState<Protocol | null>(null),
-    [showProtocol, setShowProtocol] = useState(false);
+  const [protocols, setProtocols] = useState<Protocol[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -156,13 +151,6 @@ export function BradfordEditor({ id }: { id: string }) {
         .then((d) => setCultures(d.cultures))
         .catch(() => setCultures([]));
   }, [lineId]);
-  useEffect(() => {
-    setProtocol(null);
-    if (detail?.assay.protocol_id)
-      api<Protocol>(`/api/protocols/${detail.assay.protocol_id}`)
-        .then(setProtocol)
-        .catch((e) => toast(e.message, { tone: 'error' }));
-  }, [detail?.assay.protocol_id, toast]);
   useEffect(() => {
     if (!menuOpen) return;
     const onPress = (e: PointerEvent) => {
@@ -430,6 +418,8 @@ export function BradfordEditor({ id }: { id: string }) {
           onChange={(e) => change({ ...detail, assay: { ...detail.assay, title: e.target.value } })}
         />
         <SaveStatus state={saveState} />
+        <WorkflowProtocol choices={protocols} value={detail.assay.protocol_id}
+          onChange={protocolId => change({ ...detail, assay: { ...detail.assay, protocol_id: protocolId } })} />
         {saveState === 'failed' && <button className={btnCls} onClick={() => void flush().catch(reportSaveError)}>저장 다시 시도</button>}
         <input
           aria-label="실험일"
@@ -823,29 +813,11 @@ export function BradfordEditor({ id }: { id: string }) {
         <BradfordLoading data={d} handoff={handoff} onChange={update} onCreateWestern={makeWestern} onSelectedChange={setSelected} />
       </StepSection>
 
-      <details className="workbench-section workbench-panel" open={!!detail.assay.protocol_id || !!d.notes || undefined}>
+      <details className="workbench-section workbench-panel" open={!!d.notes || undefined}>
         <summary>
-          <ChevronRight size={14} aria-hidden /> 프로토콜 · 메모
+          <ChevronRight size={14} aria-hidden /> 메모
         </summary>
-        <div className="workbench-section-body space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="연결 프로토콜"
-              className={`${inputCls} w-72`}
-              value={detail.assay.protocol_id ?? ''}
-              onChange={(e) => change({ ...detail, assay: { ...detail.assay, protocol_id: e.target.value || null } })}
-            >
-              <option value="">연결한 프로토콜 없음</option>
-              {protocols.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
-            <button className={btnCls} disabled={!protocol} onClick={() => setShowProtocol(true)}>
-              프로토콜 보기
-            </button>
-          </div>
+        <div className="workbench-section-body">
           <textarea
             aria-label="메모"
             placeholder="메모"
@@ -902,15 +874,6 @@ export function BradfordEditor({ id }: { id: string }) {
           </p>
           <textarea autoFocus className={`${inputCls} min-h-60 font-mono`} value={pasteText} onChange={(e) => setPasteText(e.target.value)} />
         </Dialog>
-      )}
-      {showProtocol && protocol && (
-        <aside className="fixed inset-y-0 right-0 z-50 w-full max-w-xl overflow-y-auto border-l border-line bg-raised p-6 shadow-xl">
-          <button className={btnCls} onClick={() => setShowProtocol(false)}>
-            닫기
-          </button>
-          <h2 className="my-4 font-semibold">{protocol.title}</h2>
-          <ProtocolPreview protocol={{ ...protocol, body_md: protocol.body_md ?? protocol.bodyMd ?? '' }} />
-        </aside>
       )}
     </div>
   );

@@ -1,4 +1,8 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useApiResource } from '../state/useApiResource';
+import { btnCls, Dialog, Field, inputCls } from './Dialog';
+import { ProtocolPreview, type ReadonlyProtocol } from './ProtocolPreview';
+import { reducedMotion } from './motion';
 
 /** Title block every list and reference page opens with. */
 export function PageHeader({ eyebrow, title, note, actions }: { eyebrow?: string; title: string; note?: ReactNode; actions?: ReactNode }) {
@@ -44,33 +48,106 @@ export interface WorkflowStep {
   summary: string;
 }
 
-/** Sticky rail over a multi-step experiment page; the first unfinished step is marked current. */
+/** Current is a reading position, not a completion status. */
 export function StepRail({ steps, label }: { steps: WorkflowStep[]; label: string }) {
-  const current = steps.findIndex((s) => !s.done);
-  return (
-    <nav className="workbench-steps" aria-label={label}>
-      {steps.map((step, i) => (
-        <button
-          key={step.id}
-          className="workbench-step"
-          data-state={step.done ? 'done' : i === current ? 'current' : 'todo'}
-          aria-current={i === current ? 'step' : undefined}
-          onClick={() =>
-            document.getElementById(step.id)?.scrollIntoView({
-              behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-              block: 'start',
-            })
+  const rail = useRef<HTMLElement>(null);
+  const [visibleId, setVisibleId] = useState<string | null>(null);
+  const sectionIds = steps.map(step => step.id).join(' ');
+  const next = steps.find(step => !step.done);
+  const visible = steps.find(step => step.id === visibleId);
+
+  useEffect(() => {
+    const nav = rail.current;
+    const pane = nav?.closest('main');
+    if (!nav || !pane) return;
+    const sections = sectionIds.split(' ').flatMap(id => document.getElementById(id) ?? []);
+    let frame = 0;
+    let railHeight = 0;
+    const track = () => {
+      frame = 0;
+      const viewport = pane.getBoundingClientRect();
+      const bar = nav.getBoundingClientRect();
+      const height = Math.ceil(bar.height);
+      if (railHeight !== height) {
+        railHeight = height;
+        pane.style.setProperty('--workflow-rail-height', `${height}px`);
+      }
+      const top = Math.max(viewport.top, bar.bottom);
+      const bottom = Math.min(viewport.bottom, window.innerHeight);
+      let current: string | null = null;
+      if (top < bottom) {
+        const active = document.activeElement;
+        const focusedSection = active?.matches(':focus-visible')
+          ? active.closest<HTMLElement>('.workbench-section[id]')
+          : null;
+        if (active && focusedSection && sections.includes(focusedSection)) {
+          const bounds = active.getBoundingClientRect();
+          if (bounds.bottom > top && bounds.top < bottom) current = focusedSection.id;
+        }
+        if (!current) {
+          const atEnd = pane.scrollTop > 0 && pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 1;
+          for (const section of sections) {
+            const bounds = section.getBoundingClientRect();
+            if (bounds.bottom <= top || bounds.top >= bottom) continue;
+            current = section.id;
+            // At the end, a short final step may never reach the top of the pane.
+            if (!atEnd) break;
           }
-        >
-          <span className="workbench-step-n" aria-hidden>
-            {i + 1}
-          </span>
-          <span className="workbench-step-text">
-            <b>{step.title}</b>
-            <small>{step.summary}</small>
-          </span>
-        </button>
-      ))}
+        }
+      }
+      setVisibleId(current);
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(track);
+    };
+    const resize = new ResizeObserver(schedule);
+    resize.observe(nav);
+    resize.observe(pane);
+    if (nav.parentElement) resize.observe(nav.parentElement);
+    track();
+    pane.addEventListener('scroll', schedule, { passive: true });
+    pane.addEventListener('focusin', schedule);
+    pane.addEventListener('focusout', schedule);
+    return () => {
+      pane.removeEventListener('scroll', schedule);
+      pane.removeEventListener('focusin', schedule);
+      pane.removeEventListener('focusout', schedule);
+      resize.disconnect();
+      cancelAnimationFrame(frame);
+      pane.style.removeProperty('--workflow-rail-height');
+    };
+  }, [sectionIds]);
+
+  return (
+    <nav ref={rail} className="workbench-steps" aria-label={label}>
+      <div className="workbench-step-links">
+        {steps.map((step, i) => (
+          <button
+            key={step.id}
+            type="button"
+            className="workbench-step"
+            data-state={step.done ? 'done' : step === next ? 'next' : 'todo'}
+            aria-current={step === visible ? 'step' : undefined}
+            onClick={() => {
+              const section = document.getElementById(step.id);
+              section?.focus({ preventScroll: true });
+              section?.scrollIntoView({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start', inline: 'nearest' });
+            }}
+          >
+            <span className="workbench-step-n" aria-hidden>{i + 1}</span>
+            <span className="workbench-step-text">
+              <b>{step.title}</b>
+              <small>{step.summary}</small>
+              {step.done && <span className="sr-only">완료</span>}
+              {step === next && <span className="sr-only">다음 할 일</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="workbench-step-progress" aria-hidden>
+        <span>{visible && <><b>보고 있는 단계</b> · {visible.title}</>}</span>
+        <span>{next && <><b>다음 할 일</b> · {next.title}</>}</span>
+      </div>
     </nav>
   );
 }
@@ -92,7 +169,7 @@ export function StepSection({
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="workbench-section workbench-panel" aria-labelledby={`${id}-title`}>
+    <section id={id} className="workbench-section workbench-panel" tabIndex={-1} aria-labelledby={`${id}-title`}>
       <header className="workbench-section-head">
         <span className="workbench-section-num" aria-hidden>
           {n}
@@ -103,5 +180,52 @@ export function StepSection({
       </header>
       <div className="workbench-section-body">{children}</div>
     </section>
+  );
+}
+
+interface ProtocolChoice {
+  id: string;
+  title: string;
+}
+
+function LinkedProtocolPreview({ id }: { id: string }) {
+  const { data, error, reload } = useApiResource<
+    Omit<ReadonlyProtocol, 'body_md'> & { title: string; body_md?: string; bodyMd?: string }
+  >(`/api/protocols/${id}`);
+  if (error) return <LoadError message={error} onRetry={reload} />;
+  if (!data) return <p role="status" className="text-sm text-fg-muted">프로토콜을 불러오는 중…</p>;
+  return (
+    <>
+      <h3 className="text-sm font-semibold">{data.title}</h3>
+      <ProtocolPreview protocol={{ ...data, body_md: data.body_md ?? data.bodyMd ?? '' }} />
+    </>
+  );
+}
+
+export function WorkflowProtocol({ choices, value, onChange }: {
+  choices: readonly ProtocolChoice[];
+  value: string | null;
+  onChange(id: string | null): void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={btnCls} aria-haspopup="dialog" onClick={() => setOpen(true)}>프로토콜 보기</button>
+      {open && (
+        <Dialog title="연결 프로토콜" width={660} onClose={() => setOpen(false)}>
+          <div className="space-y-4">
+            <Field label="연결 프로토콜">
+              <select className={inputCls} value={value ?? ''} onChange={e => onChange(e.target.value || null)}>
+                <option value="">연결한 프로토콜 없음</option>
+                {choices.map(choice => <option key={choice.id} value={choice.id}>{choice.title}</option>)}
+              </select>
+            </Field>
+            {value
+              ? <LinkedProtocolPreview id={value} />
+              : <p className="text-sm text-fg-muted">프로토콜을 선택하면 이 실험에 연결하고 내용을 볼 수 있습니다.</p>}
+          </div>
+        </Dialog>
+      )}
+    </>
   );
 }

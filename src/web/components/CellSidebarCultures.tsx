@@ -48,8 +48,8 @@ export function CellSidebarCultures({ cultures, lineId, nodeId, q, endedOpen, on
     >
       <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${culture.status === 'active' ? 'bg-success' : 'border border-fg-muted'}`} />
       <span className="min-w-0 flex-1 truncate">{culture.label}</span>
-      <span className="shrink-0 text-[10px] text-fg-muted">{culture.status === 'active' ? '활성' : '종료'}</span>
-      <span className="shrink-0 text-[10px] text-fg-dim">P{culture.passage}</span>
+      <span className="sr-only">{culture.status === 'active' ? '활성' : '종료'}</span>
+      <span className="shrink-0 text-xs tabular-nums text-fg-muted">P{culture.passage}</span>
     </Link>
   );
 
@@ -66,7 +66,7 @@ export function CellSidebarCultures({ cultures, lineId, nodeId, q, endedOpen, on
             onClick={onToggleEnded}
           >
             <ChevronRight size={12} aria-hidden className={`shrink-0 ${endedOpen ? 'rotate-90' : ''}`} />
-            <span className="text-[11px]">종료된 배양 {ended.length}개</span>
+            <span className="text-xs">종료된 배양 {ended.length}개</span>
           </button>
           <div id={endedId} className="ml-3" hidden={!endedOpen}>
             {endedOpen && ended.map(cultureLink)}

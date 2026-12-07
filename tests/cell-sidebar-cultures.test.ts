@@ -33,8 +33,8 @@ describe('세포주 사이드바 배양 목록', () => {
     const opened = sidebar(cultures, null, true);
     expect(opened.ids).toEqual(['active', 'past', 'archived']);
     expect(opened.button?.getAttribute('aria-expanded')).toBe('true');
-    expect(opened.links.find(link => link.textContent.includes('첫 기록'))?.textContent).toContain('종료');
-    expect(opened.links[0]?.textContent).toContain('활성');
+    expect(opened.links.find(link => link.textContent.includes('첫 기록'))?.querySelector('.sr-only')?.textContent).toBe('종료');
+    expect(opened.links[0]?.querySelector('.sr-only')?.textContent).toBe('활성');
     for (const link of opened.links) {
       const url = new URL(link.getAttribute('href')!, 'https://cell.test');
       expect(url.pathname).toBe('/cells/line');

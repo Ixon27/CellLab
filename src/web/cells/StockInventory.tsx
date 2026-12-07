@@ -101,7 +101,8 @@ function ExhaustedStocks({ lots, historySelection, selectedId, onSelect }: Stock
   );
 }
 
-export function StockInventory({ lots, historySelection, selectedId, onSelect, onThaw }: StockSelection & {
+export function StockInventory({ headingId, lots, historySelection, selectedId, onSelect, onThaw }: StockSelection & {
+  headingId: string;
   lots: readonly LotDto[];
   historySelection: string | null;
   onThaw(lot: LotDto): void;
@@ -123,9 +124,9 @@ export function StockInventory({ lots, historySelection, selectedId, onSelect, o
     ? `확인된 바이알 ${vialCount(remaining)} · 수량 미기록 ${unknown}건`
     : `남은 바이알 ${vialCount(remaining)} · 재고 ${current.length}건`;
   return (
-    <section className="workbench-panel nokey" aria-label="동결 · stock 재고">
+    <section className="workbench-panel cell-ws-stock nokey" aria-labelledby={headingId}>
       <div className="cell-panel-heading">
-        <h3>동결 · stock 재고</h3>
+        <h3 id={headingId} tabIndex={-1}>동결 · stock 재고</h3>
         <span>{summary}</span>
       </div>
       <div data-stock-section="current">

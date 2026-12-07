@@ -88,10 +88,11 @@ export function Dashboard() {
                 </Link>
               </div>
             ) : (
-              <div>
-                {([['확인할 배양', attention], ['그 밖의 활성 배양', other]] as const).map(([heading, group]) => group.length > 0 && <section key={heading} aria-label={heading}>
-                  <h3 className="border-y border-line bg-sunken px-4 py-2 text-xs font-semibold">{heading}<span className="ml-2 tabular-nums text-fg-muted">{group.length}</span></h3>
-                  <ul role="list" className="divide-y divide-line">
+              [attention, other].map((group, index) => {
+                if (!group.length) return null;
+                const needsAttention = index === 0;
+                const heading = needsAttention ? '확인할 배양' : '그 밖의 활성 배양';
+                const list = <ul key={heading} role="list" className="divide-y divide-line">
                 {group.map((culture) => {
                   const { lastConfluency } = culture;
                   return (
@@ -142,9 +143,16 @@ export function Dashboard() {
                     </li>
                   );
                 })}
-                  </ul>
-                </section>)}
-              </div>
+                </ul>;
+                if (!needsAttention && !attention.length) return list;
+                return <section key={heading} aria-label={heading}>
+                  <h3 className={`border-b border-line px-4 py-2 text-xs font-semibold ${needsAttention ? 'bg-warning-soft text-warning' : 'border-t bg-sunken'}`}>
+                    {heading}
+                    {attention.length > 0 && other.length > 0 && <span className="ml-2 tabular-nums">{group.length}</span>}
+                  </h3>
+                  {list}
+                </section>;
+              })
             )}
           </section>
           <div className="grid gap-4 xl:grid-cols-3">
@@ -162,7 +170,7 @@ export function Dashboard() {
                 <h2 id="recent-experiments-heading" className="font-semibold">최근 실험 기록</h2>
                 <div className="flex flex-wrap gap-x-3 gap-y-1">
                   <Link href="/bradford" className="flex items-center gap-1 text-[11px] text-fg-muted hover:text-fg">
-                    Bradford 전체 보기 <ArrowUpRight size={12} aria-hidden />
+                    단백질 정량 전체 보기 <ArrowUpRight size={12} aria-hidden />
                   </Link>
                   <Link href="/western" className="flex items-center gap-1 text-[11px] text-fg-muted hover:text-fg">
                     Western blot 전체 보기 <ArrowUpRight size={12} aria-hidden />

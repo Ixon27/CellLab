@@ -17,3 +17,14 @@ export function reframeViewport(viewport: Viewport, from: GraphSize, to: GraphSi
     zoom: viewport.zoom,
   };
 }
+
+/** Project just the selected marker and its label; the underlying overview stays at fit scale. */
+export function overviewSelection(center: XYPosition, height: number, viewport: Viewport, size: GraphSize) {
+  const { zoom } = viewport;
+  const x = center.x * zoom + viewport.x;
+  const y = center.y * zoom + viewport.y;
+  if (x < 0 || x > size.width || y < 0 || y > size.height) return null;
+  const offset = height * zoom / 2 + 8;
+  const below = y - offset < 44;
+  return { x, y, labelY: below ? y + offset : y - offset, below };
+}

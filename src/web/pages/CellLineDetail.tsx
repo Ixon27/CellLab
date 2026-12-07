@@ -32,6 +32,13 @@ const tabs = [
 
 type Tab = (typeof tabs)[number][0];
 type Mutation = 'save' | 'delete';
+const stockHeadingId = 'cell-stock-inventory';
+
+function focusStock() {
+  const heading = document.getElementById(stockHeadingId);
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: 'start', inline: 'nearest' });
+}
 
 function selectedTab(params: URLSearchParams): Tab {
   const tab = params.get('tab');
@@ -78,10 +85,16 @@ export function CellLineDetail({ id, sectionDock }: { id: string; sectionDock: H
   const params = new URLSearchParams(search);
   const tab = selectedTab(params);
   const lastTab = useRef(tab);
+  const stockOnTabChange = useRef(false);
+  const hasDetail = !!detail;
   useLayoutEffect(() => {
     if (lastTab.current !== tab) page.current?.closest('main')?.scrollTo({ top: 0, behavior: 'instant' });
     lastTab.current = tab;
-  }, [tab]);
+    if (hasDetail && tab === 'lineage' && (stockOnTabChange.current || window.location.hash === `#${stockHeadingId}`)) {
+      stockOnTabChange.current = false;
+      focusStock();
+    }
+  }, [hasDetail, tab]);
   useLayoutEffect(() => {
     if (tab === 'info') return;
     setDraft(null);
@@ -189,6 +202,8 @@ export function CellLineDetail({ id, sectionDock }: { id: string; sectionDock: H
     );
   }
   const plate = params.get('plate');
+  const storedVials = detail.lots.reduce((sum, lot) => sum + lot.vialsRemaining, 0);
+  const stockHref = `#${stockHeadingId}`;
   return (
     <div ref={page} className="cell-detail-page">
       {backLink}
@@ -209,10 +224,23 @@ export function CellLineDetail({ id, sectionDock }: { id: string; sectionDock: H
             <strong>{detail.cultures.length}</strong>
             <span>전체 배양</span>
           </div>
-          <div className={detail.lots.some((l) => l.vialsRemaining > 0) ? undefined : 'is-warning'}>
-            <strong>{detail.lots.reduce((sum, l) => sum + l.vialsRemaining, 0)}</strong>
-            <span>보관 바이알{detail.lots.some((l) => l.vialsRemaining > 0) ? '' : ' · 없음'}</span>
-          </div>
+          <a
+            className={`cell-stock-jump${storedVials ? '' : ' is-warning'}`}
+            href={tab === 'lineage' ? stockHref : `${cellDetailHref(id, search, 'lineage')}${stockHref}`}
+            aria-label={`보관 바이알 ${storedVials.toLocaleString('ko-KR')}개 · 재고로 이동`}
+            onClick={(event) => {
+              if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+              event.preventDefault();
+              if (tab === 'lineage') focusStock();
+              else requestEditTransition(() => {
+                stockOnTabChange.current = true;
+                selectTab('lineage');
+              });
+            }}
+          >
+            <strong>{storedVials}</strong>
+            <span>보관 바이알{storedVials ? '' : ' · 없음'}</span>
+          </a>
           <div className="cell-detail-actions">
             <button type="button" className={btnCls} aria-expanded={summaryOpen} aria-controls="cell-culture-summary" onClick={() => setSummaryOpen(open => !open)}>
               조건 요약 <ChevronDown size={14} aria-hidden className={summaryOpen ? 'rotate-180' : undefined} />
@@ -349,6 +377,7 @@ export function CellLineDetail({ id, sectionDock }: { id: string; sectionDock: H
           detail={detail}
           focusNodeId={params.get('node') || null}
           focusPlateNo={plate === null ? undefined : Number(plate)}
+          stockHeadingId={stockHeadingId}
           onSelectNode={selectNode}
           onChanged={reload}
         />

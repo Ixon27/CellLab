@@ -6,25 +6,55 @@
 }
 
 .cell-comparison-scroll {
-  max-width: 100%;
-  overflow-x: auto;
+  max-inline-size: 100%;
+  max-block-size: clamp(12rem, 56dvh, 38rem);
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  /* Hand vertical scrolling back to the workspace at the table edges. */
+  overscroll-behavior-y: auto;
+  scroll-padding-block-start: calc(var(--comparison-header-height, 0px) + 4px);
+  scroll-padding-inline-start: calc(var(--comparison-field-width, 0px) + 4px);
   isolation: isolate;
+}
+
+.cell-comparison-scroll:focus-visible {
+  outline: 2px solid var(--pr-accent);
+  outline-offset: 2px;
+}
+
+.cell-comparison-scroll table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.cell-comparison-scroll thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background: var(--pr-sunken);
+  box-shadow: inset 0 -1px var(--pr-line);
+}
+
+.cell-comparison-scroll tbody :is(th, td) {
+  border-block-start: 1px solid var(--pr-line);
+  overflow-wrap: anywhere;
 }
 
 .cell-comparison-field {
   position: sticky;
-  left: 0;
-  z-index: 10;
+  inset-inline-start: 0;
+  z-index: 1;
   background: var(--pr-surface);
   text-align: left;
   min-width: 6rem;
-  width: clamp(6rem, 22vw, 11rem);
+  width: clamp(6rem, 16vw, 11rem);
   overflow-wrap: anywhere;
   box-shadow: 1px 0 var(--pr-line);
 }
 
 .cell-comparison-scroll thead .cell-comparison-field {
-  background: var(--pr-sunken);
+  z-index: 3;
+  box-shadow: inset 0 -1px var(--pr-line), 1px 0 var(--pr-line);
 }
 
 .cell-adoption-card {

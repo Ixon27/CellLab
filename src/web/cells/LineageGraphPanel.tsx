@@ -1,4 +1,4 @@
-import { getNodesBounds, getViewportForBounds, ReactFlow, useReactFlow } from '@xyflow/react';
+import { getNodesBounds, getViewportForBounds, ReactFlow, useReactFlow, useStore, useViewport } from '@xyflow/react';
 import type { Edge, Node, NodeTypes, Viewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { ChevronDown, LocateFixed, Maximize, Maximize2, Minus, Plus } from 'lucide-react';
@@ -6,7 +6,9 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { Dialog, primaryBtnCls, smallBtnCls, smallGhostBtnCls } from '../components/Dialog';
 import { useResolvedTheme } from '../state/theme';
-import { readableViewport, reframeViewport, type GraphSize } from './lineage-viewport';
+import { overviewSelection, readableViewport, reframeViewport, type GraphSize } from './lineage-viewport';
+
+const OVERVIEW_ZOOM = 0.8;
 
 interface Anchor {
   id: string;
@@ -23,10 +25,38 @@ function nodeAnchor(node: Node): Anchor {
   return { id: node.id, x: node.position.x + (node.width ?? 0) / 2, y: node.position.y + (node.height ?? 0) / 2 };
 }
 
+function OverviewSelection({ anchor, height, label }: { anchor: Anchor; height: number; label: string }) {
+  // Only the screen-space annotation follows the gesture. The graph and layout are not updated.
+  const viewport = useViewport();
+  const width = useStore((state) => state.width);
+  const canvasHeight = useStore((state) => state.height);
+  const position = overviewSelection(anchor, height, viewport, { width, height: canvasHeight });
+  if (!position) return null;
+  return (
+    <div className="cell-overview-selection" aria-hidden>
+      <span className="cell-overview-marker" style={{ left: position.x, top: position.y }} />
+      <span
+        className="cell-overview-label"
+        data-below={position.below || undefined}
+        style={{
+          left: `clamp(min(112px, 50%), ${position.x}px, max(calc(100% - 112px), 50%))`,
+          top: position.labelY,
+        }}
+      >
+        {label}
+      </span>
+    </div>
+  );
+}
+
 interface Props<N extends Node, E extends Edge> {
   nodes: N[];
   edges: E[];
   nodeTypes: NodeTypes;
+  id: string;
+  headingId: string;
+  selectionLabel?: string;
+  hiddenSelection?: string;
   emptyMessage?: string;
   hideEnded: boolean;
   onHideEndedChange(hide: boolean): void;
@@ -41,11 +71,12 @@ interface Props<N extends Node, E extends Edge> {
 }
 
 export function LineageGraphPanel<N extends Node, E extends Edge>({
-  nodes, edges, nodeTypes, emptyMessage, hideEnded, onHideEndedChange, displayActions, onReceive,
+  nodes, edges, nodeTypes, emptyMessage, id, headingId, selectionLabel, hiddenSelection, hideEnded, onHideEndedChange, displayActions, onReceive,
   onShowSelection, selectionControls, onShowJournal, journalControls, onActivateNode, onActivateEdge,
 }: Props<N, E>) {
   const theme = useResolvedTheme();
   const { getViewport, setViewport, zoomIn, zoomOut } = useReactFlow<N, E>();
+  const overview = useStore((state) => state.transform[2] < OVERVIEW_ZOOM);
   const [ready, setReady] = useState(false);
   const [focused, setFocused] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -55,6 +86,7 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
   const toolsButton = useRef<HTMLButtonElement>(null);
   const receiveButton = useRef<HTMLButtonElement>(null);
   const expandButton = useRef<HTMLButtonElement>(null);
+  const graphHeading = useRef<HTMLHeadingElement>(null);
   const inlineMount = useRef<HTMLDivElement>(null);
   const focusMount = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
@@ -163,10 +195,14 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
     });
   };
   const canNavigate = ready && nodes.length > 0;
+  const revealSelection = () => {
+    onHideEndedChange(false);
+    graphHeading.current?.focus({ preventScroll: true });
+  };
 
   return (
     <>
-      <section className="workbench-panel cell-ws-graph" aria-label="배양 계보">
+      <section id={id} className="workbench-panel cell-ws-graph" aria-label="배양 계보">
         <div ref={inlineMount} style={{ minHeight: focused ? inlineHeight.current : undefined }} />
       </section>
       {focused && (
@@ -202,7 +238,7 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
             }
           }}>
             <div className="cell-panel-heading cell-graph-heading">
-              {focused ? <span className="cell-graph-heading-title">계보 도구</span> : <h3>배양 계보</h3>}
+              <h3 ref={graphHeading} id={headingId} tabIndex={-1}>{focused ? '계보 도구' : '배양 계보'}</h3>
               <button
                 type="button"
                 ref={toolsButton}
@@ -231,7 +267,7 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
               </button>
               {!focused && (
                 <button type="button" ref={expandButton} className={primaryBtnCls} onClick={expand} aria-haspopup="dialog">
-                  <Maximize2 size={14} aria-hidden /> 크게 보기
+                  <Maximize2 size={14} aria-hidden /> 큰 창에서 보기
                 </button>
               )}
             </div>
@@ -247,9 +283,9 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
           <div className="cell-graph-navigation" role="group" aria-label="계보 탐색">
             <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={() => void zoomIn()} aria-label="확대" title="확대"><Plus size={15} aria-hidden /></button>
             <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={() => void zoomOut()} aria-label="축소" title="축소"><Minus size={15} aria-hidden /></button>
-            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={fitAll}><Maximize size={14} aria-hidden /> 전체 보기</button>
+            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={fitAll}><Maximize size={14} aria-hidden /> 전체 계보 맞춤</button>
             <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={recenter} title={selected?.ariaLabel}>
-              <LocateFixed size={14} aria-hidden /> {selected ? '선택 위치' : '읽기 위치'}
+              <LocateFixed size={14} aria-hidden /> {selected ? '선택 항목 중심' : '읽기 위치'}
             </button>
             {!focused && onShowSelection && (
               <button
@@ -262,12 +298,23 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
               </button>
             )}
             {!focused && (
-              <button type="button" className={`${smallGhostBtnCls} cell-jump-to-selection`} aria-controls={journalControls} onClick={onShowJournal}>
+              <button type="button" className={smallGhostBtnCls} aria-controls={journalControls} onClick={onShowJournal}>
                 날짜별 기록으로 이동
               </button>
             )}
           </div>
-          <div ref={canvas} className="cell-graph" onWheelCapture={(event) => {
+          {hideEnded && (
+            <div className="cell-graph-filter-status">
+              <span className="cell-chip" data-tone="accent">종료된 배양 숨김</span>
+              {hiddenSelection && (
+                <div className="cell-hidden-selection">
+                  <span>선택 항목: <strong>{hiddenSelection}</strong></span>
+                  <button type="button" className={smallBtnCls} onClick={revealSelection}>필터로 숨겨짐 · 계보에서 보기</button>
+                </div>
+              )}
+            </div>
+          )}
+          <div ref={canvas} className="cell-graph" data-overview={overview || undefined} onWheelCapture={(event) => {
             // Chromium can scroll the page on the compositor before dispatching a wheel event.
             // If that moved the canvas under the pointer, don't apply the same delta again as zoom.
             if (!event.cancelable) event.stopPropagation();
@@ -309,6 +356,9 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
               deleteKeyCode={null}
               proOptions={{ hideAttribution: true }}
             />
+            {overview && selected && anchor && selectionLabel && (
+              <OverviewSelection anchor={anchor} height={selected.height ?? 0} label={selectionLabel} />
+            )}
           </div>
         </div>,
         host,

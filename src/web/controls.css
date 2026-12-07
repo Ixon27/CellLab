@@ -5,7 +5,7 @@
 .pr-input {
   width: 100%;
   min-height: 30px;
-  border: 1px solid var(--pr-line-strong);
+  border: 1px solid var(--pr-field-edge);
   border-radius: 8px;
   background: var(--pr-field);
   padding: 4px 10px;
@@ -22,13 +22,15 @@
   color: var(--pr-fg-dim);
 }
 .pr-input:hover:not(:disabled, :focus, :focus-within) {
-  border-color: color-mix(in srgb, var(--pr-fg) 24%, transparent);
+  border-color: var(--pr-fg-muted);
 }
 .pr-input:focus,
 .pr-input:focus-within {
-  border-color: color-mix(in srgb, var(--pr-accent) 62%, transparent);
+  border-color: var(--pr-focus);
   background: var(--pr-field-focus);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--pr-accent) 13%, transparent);
+  outline: 2px solid var(--pr-focus);
+  outline-offset: 1px;
 }
 .pr-input:disabled {
   opacity: 0.5;

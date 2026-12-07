@@ -1,5 +1,5 @@
 import { Copy, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link } from 'wouter';
 import {
   isReferenceVesselId,
@@ -30,6 +30,8 @@ const TABS: { id: Tab; label: string }[] = [
 
 export function LabProducts() {
   const [tab, setTab] = useState<Tab>('vessels');
+  const [tabStop, setTabStop] = useState<Tab | null>(null);
+  const tabsId = useId();
   return (
     <div className="workbench-page">
       <PageHeader
@@ -37,20 +39,55 @@ export function LabProducts() {
         note={<>제조사·카탈로그 번호 등 실제 제품 사양을 등록합니다. 기존 기록의 사양은 그대로 보존됩니다. 드롭다운에 표시되는 이름은 <Link href="/catalog" className="text-accent hover:underline">입력 선택지</Link>에서 관리하세요.</>}
       />
       <div className="max-w-5xl">
-        <div role="tablist" aria-label="제품·용품 분류" className="flex flex-wrap gap-1.5">
+        <div
+          role="tablist"
+          aria-label="제품·용품 분류"
+          className="grid max-w-md grid-cols-3 gap-1 rounded-xl border border-line bg-sunken p-1"
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setTabStop(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            const index = TABS.findIndex(({ id }) => id === (tabStop ?? tab));
+            let next: number;
+            switch (event.key) {
+              case 'ArrowLeft': next = (index + TABS.length - 1) % TABS.length; break;
+              case 'ArrowRight': next = (index + 1) % TABS.length; break;
+              case 'Home': next = 0; break;
+              case 'End': next = TABS.length - 1; break;
+              default: return;
+            }
+            event.preventDefault();
+            event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+          }}
+        >
           {TABS.map((t) => (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} className={chipCls(tab === t.id)} onClick={() => {
-              if (t.id !== tab) requestEditTransition(() => setTab(t.id));
-            }}>
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              id={`${tabsId}-${t.id}`}
+              aria-selected={tab === t.id}
+              aria-controls={`${tabsId}-${t.id}-panel`}
+              tabIndex={(tabStop ?? tab) === t.id ? 0 : -1}
+              className={`min-h-9 min-w-0 rounded-lg border px-2 py-1 text-[13px] break-keep wrap-anywhere focus-visible:outline-2 focus-visible:outline-accent ${tab === t.id
+                ? 'border-line bg-raised font-semibold text-fg shadow-sm'
+                : 'border-transparent font-medium text-fg-muted hover:bg-hover hover:text-fg'}`}
+              onFocus={() => setTabStop(t.id)}
+              onClick={() => {
+                if (t.id !== tab) requestEditTransition(() => setTab(t.id));
+              }}
+            >
               {t.label}
             </button>
           ))}
         </div>
-        <div className="mt-4">
-          {tab === 'vessels' && <VesselProducts />}
-          {tab === 'media' && <MediumProducts />}
-          {tab === 'calculator' && <ProductCalculator />}
-        </div>
+        {TABS.map(({ id }) => (
+          <div key={id} id={`${tabsId}-${id}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${id}`}
+            hidden={tab !== id} tabIndex={0} className="mt-4">
+            {tab === id && (id === 'vessels' ? <VesselProducts /> : id === 'media' ? <MediumProducts /> : <ProductCalculator />)}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -106,8 +143,8 @@ function VesselProducts() {
   const toast = useToast();
   return (
     <section>
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <p className="text-[12.5px] text-fg-muted">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <p className="min-w-0 flex-[1_1_16rem] text-[12.5px] text-fg-muted">
           내장 항목은 앱 안의 Corning 기준 참고 면적이며 제품 사양으로 확인되지 않았습니다. 권장 배지 부피는 직접 입력하기 전까지 비어 있습니다.
         </p>
         <button className={`${primaryBtnCls} shrink-0`} onClick={() => setEditing('new')}>
@@ -120,22 +157,19 @@ function VesselProducts() {
         {items?.length === 0 && <li className="px-4 py-3 text-[13px] text-fg-muted">등록된 용기 제품이 없습니다.</li>}
         {items?.map((p) => {
           const reference = isReferenceVesselId(p.id);
+          const mediumRange = mediumRangeText(p, 1);
           return (
             <li key={p.id} className="flex items-start gap-3 px-4 py-3" data-testid="vessel-product-row">
               <div className="min-w-0 flex-1">
-                <p className="text-[13.5px] font-medium text-fg">
-                  {p.label}
-                  <span className="ml-2 text-[12px] font-normal text-fg-dim">
-                    {p.format} · {p.wellsPerUnit} well
-                  </span>
-                </p>
-                <p className="mt-0.5 text-[12px] text-fg-muted">
+                <p className="text-[13.5px] font-semibold text-fg wrap-anywhere">{p.label}</p>
+                <p className="mt-0.5 text-[12px] text-fg-muted wrap-anywhere">
+                  {p.format} · {p.wellsPerUnit} well
+                  {' · '}
                   {productDetailText({ manufacturer: p.manufacturer, catalogNo: p.catalogNo, lotNo: '' }) || '제조사·카탈로그 번호 미등록'}
                   {' · '}
                   {p.areaCm2PerWell === null ? '면적 미등록' : `${p.areaCm2PerWell} cm²/well`}
                   {' · 권장 배지 '}
-                  {mediumRangeText(p, 1) ?? '미등록'}
-                  {mediumRangeText(p, 1) ? '/well' : ''}
+                  {mediumRange ? `${mediumRange}/well` : '미등록'}
                 </p>
                 <div className="mt-1.5">
                   <VesselSpecBadges product={p} />
@@ -210,15 +244,15 @@ function MediumProducts() {
         {shown?.map((p) => (
           <li key={p.id} className="flex items-start gap-3 px-4 py-3" data-testid="medium-product-row">
             <div className="min-w-0 flex-1">
-              <p className="text-[13.5px] font-medium text-fg">
-                {p.label}
-                <span className="ml-2 rounded-full bg-sunken px-2 py-0.5 text-[11.5px] font-normal text-fg-muted">{MEDIUM_KIND_LABELS[p.kind]}</span>
+              <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[13.5px]">
+                <span className="min-w-0 font-semibold text-fg wrap-anywhere">{p.label}</span>
+                <span className="rounded-full bg-sunken px-2 py-0.5 text-[11.5px] text-fg-muted">{MEDIUM_KIND_LABELS[p.kind]}</span>
                 {p.strengthX !== null && (
-                  <span className="ml-1 rounded-full bg-accent-soft px-2 py-0.5 text-[11.5px] font-normal text-accent">{p.strengthX}X</span>
+                  <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11.5px] text-accent">{p.strengthX}X</span>
                 )}
               </p>
-              <p className="mt-0.5 text-[12px] text-fg-muted">{productDetailText(p) || '제조사·카탈로그 번호 미등록'}</p>
-              <p className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
+              <p className="mt-0.5 text-[12px] text-fg-muted wrap-anywhere">{productDetailText(p) || '제조사·카탈로그 번호 미등록'}</p>
+              <p className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-fg-muted wrap-anywhere">
                 <ConfirmedBadge confirmed={p.ingredientsConfirmed} />
                 {p.ingredients.length === 0
                   ? '성분 농도 미등록'

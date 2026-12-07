@@ -112,6 +112,7 @@ export function NodeDrawer({
   onSelect,
   onReturnToJournal,
   journalRowAvailable,
+  onRevealInGraph,
   onClose,
   onChanged,
 }: {
@@ -123,6 +124,7 @@ export function NodeDrawer({
   onSelect(id: string): void;
   onReturnToJournal(): void;
   journalRowAvailable: boolean;
+  onRevealInGraph?(): void;
   onClose(): void;
   onChanged(): void;
 }) {
@@ -272,6 +274,11 @@ export function NodeDrawer({
             대상 변경
           </button>
         </header>
+        {onRevealInGraph && (
+          <div className="cell-hidden-selection">
+            <button type="button" className={smallBtnCls} onClick={onRevealInGraph}>필터로 숨겨짐 · 계보에서 보기</button>
+          </div>
+        )}
         <button
           type="button"
           className={`${smallBtnCls} cell-journal-return`}

@@ -63,7 +63,7 @@ export function WesternList() {
         <div className="workbench-panel px-8 py-14 text-center">
           <Rows3 size={24} strokeWidth={1.3} className="mx-auto mb-3 text-fg-dim" />
           <p className="font-medium">첫 Western 실험을 만드세요</p>
-          <p className="mb-5 mt-1 text-[12px] text-fg-muted">Bradford 정량의 마지막 단계에서 시료를 넘겨 시작할 수도 있습니다.</p>
+          <p className="mb-5 mt-1 text-[12px] text-fg-muted">단백질 정량의 마지막 단계에서 시료를 넘겨 시작할 수도 있습니다.</p>
           {newButton}
         </div>
       )}

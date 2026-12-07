@@ -31,11 +31,10 @@ import { api } from '../api';
 import { btnCls, Dialog, Field, iconBtnCls, inputCls, primaryBtnCls, smallBtnCls, smallGhostBtnCls, smallIconBtnCls } from '../components/Dialog';
 import { DraftNumber } from '../components/DraftNumber';
 import { flagLabels } from '../components/bradford-workspace';
-import { ProtocolPreview } from '../components/ProtocolPreview';
 import { OptionCombobox } from '../components/OptionCombobox';
 import { StepTimer } from '../components/StepTimer';
 import { useCopy, useToast } from '../components/Toast';
-import { LoadError, SaveStatus, StepRail, StepSection } from '../components/Workbench';
+import { LoadError, SaveStatus, StepRail, StepSection, WorkflowProtocol } from '../components/Workbench';
 import { usePendingEdit } from '../state/edit-transition';
 import { useApiResource } from '../state/useApiResource';
 import type { SaveState, WorkflowStep } from '../components/Workbench';
@@ -44,8 +43,6 @@ import './western.css';
 interface Protocol {
   id: string;
   title: string;
-  body_md?: string;
-  source_file?: string | null;
 }
 /** Label above a content-sized control; `unit` trails the control. */
 function Fld({ label, unit, children }: { label: string; unit?: string; children: ReactNode }) {
@@ -111,8 +108,6 @@ export function WesternRun({ id }: { id: string }) {
     [saveState, setSaveState] = useState<SaveState>('saved'),
     [saveError, setSaveError] = useState(''),
     [protocols, setProtocols] = useState<Protocol[]>([]),
-    [protocol, setProtocol] = useState<Protocol | null>(null),
-    [drawer, setDrawer] = useState(false),
     [importOpen, setImportOpen] = useState(false),
     [replaceLanes, setReplaceLanes] = useState<{ wells: number } | null>(null),
     [memos, setMemos] = useState<string[]>([]);
@@ -183,29 +178,6 @@ export function WesternRun({ id }: { id: string }) {
     },
     label: 'Western 실험',
   });
-  useEffect(() => {
-    if (!drawer || !view?.run.protocol_id) {
-      setProtocol(null);
-      return;
-    }
-    let alive = true;
-    api<Protocol>(`/api/protocols/${view.run.protocol_id}`)
-      .then((p) => {
-        if (alive) setProtocol(p);
-      })
-      .catch((e) => toast(e.message, { tone: 'error' }));
-    return () => {
-      alive = false;
-    };
-  }, [drawer, view?.run.protocol_id, toast]);
-  useEffect(() => {
-    if (!drawer) return;
-    const close = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setDrawer(false);
-    };
-    window.addEventListener('keydown', close);
-    return () => window.removeEventListener('keydown', close);
-  }, [drawer]);
   function change(fn: (v: WesternRunView) => void) {
     if (importLock.current || !latest.current) return;
     const next = structuredClone(latest.current);
@@ -330,6 +302,8 @@ export function WesternRun({ id }: { id: string }) {
           }
         />
         <SaveStatus state={saveState} />
+        <WorkflowProtocol choices={protocols} value={view.run.protocol_id}
+          onChange={protocolId => change(v => { v.run.protocol_id = protocolId; })} />
         <select
           aria-label="상태"
           className={`${inputCls} w-28`}
@@ -356,9 +330,6 @@ export function WesternRun({ id }: { id: string }) {
               });
           }}
         />
-        <button className={btnCls} onClick={() => setDrawer(true)}>
-          프로토콜 보기
-        </button>
         <button className={btnCls} onClick={() => copy(westernMarkdown(view))}>
           마크다운 복사
         </button>
@@ -1035,47 +1006,6 @@ export function WesternRun({ id }: { id: string }) {
           />
         </div>
       </section>
-      {drawer && (
-        <div className="fixed inset-0 z-50 bg-black/30" onMouseDown={() => setDrawer(false)}>
-          <aside
-            role="dialog"
-            aria-modal="true"
-            aria-label="연결 프로토콜"
-            className="pr-panel-enter absolute inset-y-0 right-0 w-full max-w-2xl overflow-y-auto border-l border-line bg-raised p-6 shadow-xl"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex justify-between">
-              <h2 className="font-semibold">연결 프로토콜</h2>
-              <button className={btnCls} onClick={() => setDrawer(false)}>
-                닫기
-              </button>
-            </div>
-            <Field label="Western 프로토콜">
-              <select
-                className={inputCls}
-                value={view.run.protocol_id ?? ''}
-                onChange={(e) =>
-                  change((v) => {
-                    v.run.protocol_id = e.target.value || null;
-                  })
-                }
-              >
-                <option value="">연결 안 함</option>
-                {protocols.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
-              </select>
-            </Field>
-            {protocol ? (
-              <ProtocolPreview protocol={{ ...protocol, body_md: protocol.body_md ?? '' }} />
-            ) : (
-              <p className="text-fg-muted">프로토콜을 선택하세요.</p>
-            )}
-          </aside>
-        </div>
-      )}
       {replaceLanes && (
         <Dialog title="수동 레인 배치 바꾸기" onClose={() => setReplaceLanes(null)}
           footer={(close) => (

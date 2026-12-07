@@ -7,7 +7,7 @@ import { setThemePref, useThemePref, type ThemePref } from '../state/theme';
 import type { Settings, SystemInfo } from '../types';
 import { btnCls, Dialog, inputCls, primaryBtnCls } from './Dialog';
 import { PathRow, SettingsRow, SettingsSection } from './SettingsRows';
-import { ProviderConnections } from './ProviderConnections';
+import { ProviderConnections, type ProviderFocus } from './ProviderConnections';
 import { useToast } from './Toast';
 
 const THEMES: { id: ThemePref; label: string; Icon: typeof Sun }[] = [
@@ -39,7 +39,7 @@ function ThemeSwitch() {
   );
 }
 
-export function SettingsDialog({ onClose }: { onClose(): void }) {
+export function SettingsDialog({ onClose, providerFocus }: { onClose(): void; providerFocus?: ProviderFocus }) {
   const [savedEmail, setSavedEmail] = useState<string | null>(null);
   const [email, setEmail] = useState('');
   const [system, setSystem] = useState<SystemInfo | null>(null);
@@ -53,10 +53,9 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
   const load = async () => {
     setLoadError(null);
     try {
-      const [settings, info] = await Promise.all([api<Settings>('/api/settings'), api<SystemInfo>('/api/system')]);
+      const [settings] = await Promise.all([api<Settings>('/api/settings'), api<SystemInfo>('/api/system').then(setSystem)]);
       setSavedEmail(settings.contactEmail);
       setEmail(settings.contactEmail);
-      setSystem(info);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : '설정을 불러오지 못했습니다');
     }
@@ -155,12 +154,16 @@ export function SettingsDialog({ onClose }: { onClose(): void }) {
               </form>
             </SettingsRow>
           </SettingsSection>
-          <div className="mt-6"><ProviderConnections desktop={system.desktop} /></div>
-          <SettingsSection title="저장 위치">
-            <PathRow label="실험 데이터" path={system.dataDir} home={system.home} target="data" />
-            <PathRow label="첨부 파일" path={system.filesPath} home={system.home} target="files" />
-          </SettingsSection>
         </>
+      )}
+      {(system || window.cellLabDesktop || providerFocus) && (
+        <div className="mt-6"><ProviderConnections desktop={system?.desktop ?? !!window.cellLabDesktop} focus={providerFocus} /></div>
+      )}
+      {system && (
+        <SettingsSection title="저장 위치">
+          <PathRow label="실험 데이터" path={system.dataDir} home={system.home} target="data" />
+          <PathRow label="첨부 파일" path={system.filesPath} home={system.home} target="files" />
+        </SettingsSection>
       )}
     </Dialog>
   );

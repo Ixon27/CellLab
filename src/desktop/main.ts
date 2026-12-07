@@ -168,7 +168,7 @@ async function showWindow() {
     return;
   }
   const options: BrowserWindowConstructorOptions = {
-    title: 'CellLab', width: 1440, height: 960, minWidth: 960, minHeight: 640,
+    title: 'CellLab', width: 1440, height: 960, minWidth: 600, minHeight: 520,
     backgroundColor: themeBackground(), show: false,
     // macOS: the app's header is the title bar. Windows keeps its native frame and window buttons.
     ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 17 } } : {}),

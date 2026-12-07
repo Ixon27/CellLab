@@ -175,23 +175,23 @@ export function ProfileEditor({
   }
   return (
     <div className="grid min-w-0 gap-5 md:grid-cols-[220px_minmax(0,1fr)]">
-      <aside className="grid content-start gap-2">
+      <aside aria-label="배양 조건 세트" className="grid min-w-0 content-start gap-2">
         {list.map((p) => (
           <button
             key={p.id}
             data-profile-id={p.id}
-            className={`rounded-lg border p-3 text-left ${baseline?.id === p.id ? 'border-accent bg-accent-soft' : 'border-line'}`}
+            className={`min-w-0 rounded-lg border p-3 text-left ${baseline?.id === p.id ? 'border-accent bg-accent-soft' : 'border-line bg-surface hover:bg-hover'}`}
             aria-current={baseline?.id === p.id ? 'true' : undefined}
             disabled={busy}
             onClick={() => {
               if (baseline?.id !== p.id) guard(() => { load(p); onSelect(p.id); });
             }}
           >
-            {p.name}
-            <div className="text-xs text-fg-muted">
-              {p.isActive ? '활성 · ' : ''}
-              {{ manual: '수동', literature: '문헌', provider: '분양처' }[p.origin]}
-            </div>
+            <span className="block text-sm font-semibold text-fg wrap-anywhere">{p.name}</span>
+            <span className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-fg-muted">
+              {p.isActive && <span className="font-medium text-accent">활성</span>}
+              <span>{{ manual: '수동', literature: '문헌', provider: '분양처' }[p.origin]}</span>
+            </span>
           </button>
         ))}
       </aside>

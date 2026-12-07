@@ -10,6 +10,7 @@ import { ProtocolOrigin, ProtocolPreview } from '../components/ProtocolPreview';
 import { useToast } from '../components/Toast';
 import { usePendingEdit } from '../state/edit-transition';
 import { useApiResource } from '../state/useApiResource';
+import { protocolLibraryFilters, protocolLibraryHref } from '../state/protocolLibraryNavigation';
 import type { ProtocolDocument } from './Protocols';
 
 interface Revision {
@@ -100,7 +101,9 @@ export function ProtocolDetail({ id }: { id: string }) {
   const guard = usePendingEdit({ dirty, save, discard, label: doc?.title });
   const cellLineId = doc?.provenance.cellLineId;
   const cellSearch = search.get('cellSearch') ?? '';
-  const back = cellLineId ? cellDetailHref(cellLineId, cellSearch, 'protocols', { protocol: id }) : '/protocols';
+  const back = cellLineId
+    ? cellDetailHref(cellLineId, cellSearch, 'protocols', { protocol: id })
+    : protocolLibraryHref('/protocols', protocolLibraryFilters(search));
 
   async function toggleStatus() {
     if (!doc) return;
@@ -170,7 +173,7 @@ export function ProtocolDetail({ id }: { id: string }) {
             <ArrowLeft size={13} aria-hidden /> {doc.provenance.cellLineId ? '세포주 프로토콜' : '프로토콜 목록'}
           </Link>
           <h1 className="wrap-anywhere">{doc.title}</h1>
-          <p className="workbench-head-note">
+          <p className="workbench-head-note wrap-anywhere">
             {cellLineId ? (doc.provenance.copiedFrom ? '세포주용 사본' : '세포주 전용 문서') : '공유 원본'}
             {' · '}<time dateTime={doc.updated_at}>수정 {new Date(doc.updated_at).toLocaleDateString('ko-KR')}</time>
             {' · '}{doc.version || '버전 없음'}

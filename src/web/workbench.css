@@ -9,6 +9,9 @@
   margin: 0 auto;
   padding: 22px 32px 56px;
 }
+.workbench-page:has(> .workbench-steps) {
+  container-type: inline-size;
+}
 .workbench-head {
   display: flex;
   flex-wrap: wrap;
@@ -34,7 +37,7 @@
 /* Experiment title edited in place: reads as a heading until hovered or focused. */
 .workbench-title {
   /* Wide enough to stay readable; the header wraps its controls below before the title collapses. */
-  min-width: 220px;
+  min-width: min(220px, 52%);
   flex: 1;
   height: 34px;
   border: 1px solid transparent;
@@ -84,31 +87,35 @@
   background: var(--pr-danger);
 }
 
-/* Step rail: stays in view while the page scrolls, so the next action is always named. */
+/* Keep workflow navigation in view above the solid reading surface. */
 .workbench-steps {
   position: sticky;
   top: 0;
   z-index: 20;
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: 4px;
   margin: 14px 0 16px;
   padding: 4px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--pr-raised) 92%, transparent);
-  backdrop-filter: blur(20px) saturate(180%);
+  background: var(--pr-raised);
   box-shadow:
     inset 0 0 0 1px var(--pr-line),
     var(--pr-shadow-card);
+}
+.workbench-step-links {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
 }
 .workbench-step {
   display: flex;
   align-items: center;
   gap: 9px;
   min-width: 0;
-  height: 44px;
-  padding: 0 10px;
+  min-height: 42px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
   border-radius: 9px;
   text-align: left;
   transition: background-color 150ms ease-out;
@@ -126,7 +133,7 @@
   border-radius: 50%;
   box-shadow: inset 0 0 0 1px var(--pr-line-strong);
   color: var(--pr-fg-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -135,15 +142,27 @@
   box-shadow: none;
   color: var(--pr-success);
 }
-.workbench-step[data-state='current'] .workbench-step-n {
+.workbench-step[data-state='next'] .workbench-step-n {
+  box-shadow: inset 0 0 0 1px var(--pr-accent);
+  color: var(--pr-accent);
+}
+.workbench-step[aria-current='step'] {
+  background: var(--pr-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--pr-accent);
+}
+.workbench-step[aria-current='step'] .workbench-step-n {
   background: var(--pr-accent);
   box-shadow: none;
   color: var(--pr-accent-fg);
 }
+@media (forced-colors: active) {
+  .workbench-step[aria-current='step'] {
+    border-color: Highlight;
+  }
+}
 .workbench-step-text {
   min-width: 0;
 }
-.workbench-step-text b,
 .workbench-step-text small {
   display: block;
   overflow: hidden;
@@ -151,24 +170,51 @@
   white-space: nowrap;
 }
 .workbench-step-text b {
+  display: block;
+  color: var(--pr-fg-muted);
   font-size: 12.5px;
   font-weight: 600;
   line-height: 16px;
-  color: var(--pr-fg-muted);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
-.workbench-step:is([data-state='current'], [data-state='done']) .workbench-step-text b {
+.workbench-step:is([aria-current], [data-state='done'], [data-state='next']) .workbench-step-text b {
   color: var(--pr-fg);
 }
 .workbench-step-text small {
   font-size: 11px;
   line-height: 14px;
-  color: var(--pr-fg-dim);
+  color: var(--pr-fg-muted);
   font-variant-numeric: tabular-nums;
+}
+.workbench-step-progress {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-height: 25px;
+  padding: 4px 8px 1px;
+  border-top: 1px solid var(--pr-line);
+  color: var(--pr-fg-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.workbench-step-progress span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workbench-step-progress b {
+  color: var(--pr-fg);
+  font-weight: 600;
+}
+
+.cell-reading-pane {
+  scroll-padding-top: var(--workflow-rail-height, 0px);
 }
 
 /* Sections land just below the sticky rail when a step is clicked. */
 .workbench-section {
-  scroll-margin-top: 64px;
+  scroll-margin-top: 8px;
 }
 .workbench-section + .workbench-section {
   margin-top: 14px;
@@ -232,7 +278,38 @@ details.workbench-section[open] > summary svg {
   .workbench-page {
     padding: 18px 20px 48px;
   }
+}
+
+@container (max-width: 740px) {
+  .workbench-step-links {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .workbench-step {
+    min-height: 34px;
+  }
   .workbench-step-text small {
-    display: none;
+    font-size: 12px;
+  }
+}
+
+@container (max-width: 440px) {
+  .workbench-step-text small {
+    /* Keep the summaries accessible without competing for the step titles' space. */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  .workbench-step-progress {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(2, 16px);
+    gap: 2px;
+  }
+}
+
+@container (max-width: 300px) {
+  .workbench-step-links {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
