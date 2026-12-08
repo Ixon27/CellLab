@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  lineageLandmarkIds, pickLineageNode, placeLineageLabels, readableViewport, reframeViewport,
+  lineageLandmarkIds, pickLineageNode, placeLineageLabels, readableViewport, readingBranch, reframeViewport,
   type LineageAnchor,
 } from '../src/web/cells/lineage-viewport';
 
@@ -13,11 +13,37 @@ const screenPoint = (point: { x: number; y: number }, viewport: { x: number; y: 
 });
 
 describe('lineage viewport', () => {
-  it('starts at readable scale even when the selected branch is far from the graph origin', () => {
-    const selected = { x: 4300, y: 1120 };
-    const viewport = readableViewport(selected, inline);
-    expect(screenPoint(selected, viewport)).toEqual({ x: 310, y: 180 });
-    expect(screenPoint({ x: selected.x + 16, y: selected.y }, viewport).x).toBe(326);
+  const card = (id: string, x: number, y: number) => ({ id, position: { x, y }, width: 232, height: 104 });
+  const selected = card('P45', 4300, 1120);
+  const before = card('P44', 3988, 1120), after = card('P46', 4612, 1180), fork = card('other', 4612, -2800);
+  const nodes = new Map([selected, fork, after, before].map((n) => [n.id, n]));
+  const edges = [{ source: 'P44', target: 'P45' }, { source: 'P45', target: 'other' }, { source: 'P45', target: 'P46' }];
+  const branch = readingBranch(selected, nodes, edges);
+  it('opens on the selected parent and child at reading size, even with a distant fork', () => {
+    const v = readableViewport(branch, focus);
+    expect(v.zoom * 16).toBeGreaterThanOrEqual(15);
+    for (const n of [before, selected, after]) {
+      const p = screenPoint(n.position, v);
+      expect(p.x).toBeGreaterThanOrEqual(0);
+      expect(p.x + n.width * v.zoom).toBeLessThanOrEqual(focus.width);
+      expect(p.y).toBeGreaterThanOrEqual(0);
+      expect(p.y + n.height * v.zoom).toBeLessThanOrEqual(focus.height);
+    }
+    expect(screenPoint(fork.position, v).y).toBeLessThan(0);
+  });
+  it('keeps a complete readable selection on a narrow canvas, including at the end of a branch', () => {
+    for (const n of [before, selected, after]) {
+      const v = readableViewport(readingBranch(n, nodes, edges), { width: 330, height: 260 });
+      expect(v.zoom * 16).toBeGreaterThanOrEqual(15);
+      const p = screenPoint(n.position, v);
+      expect(p.x).toBeGreaterThanOrEqual(17);
+      expect(p.x + n.width * v.zoom).toBeLessThanOrEqual(313);
+    }
+  });
+  it('centers a lone card with no visible connections', () => {
+    const v = readableViewport(readingBranch(selected, new Map([[selected.id, selected]]), edges), inline);
+    expect(screenPoint({ x: 4416, y: 1172 }, v).x).toBeCloseTo(inline.width / 2);
+    expect(screenPoint({ x: 4416, y: 1172 }, v).y).toBeCloseTo(inline.height / 2);
   });
 
   it('keeps the same area in view when entering focus mode with a panned and zoomed viewport', () => {

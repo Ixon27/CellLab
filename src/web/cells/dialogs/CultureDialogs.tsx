@@ -15,6 +15,8 @@ import { requestEditTransition } from '../../state/edit-transition';
 import { RESERVED_EXTRA_KEYS } from '../../../shared/culture-operations';
 import { ProtocolRunSection, useProtocolRunDraft } from '../ProtocolRun';
 
+import { stockIdentity } from '../stock-identity';
+
 interface Props {
   line: CellLineDto;
   culture?: CultureDto;
@@ -77,7 +79,7 @@ function CultureDialog({ action, ...p }: Props & { action: BasicAction }) {
   });
   const [records, setRecords] = useState<Record<string, string>>({});
   const protocol = useProtocolRunDraft(p.initialLog?.protocolRun);
-  const target = p.lot?.label ?? p.culture?.label ?? p.line.name;
+  const target = p.lot ? stockIdentity(p.lot) : p.culture?.label ?? p.line.name;
   const draft = useRecordDraft({ label, at, passage, vials, vessel, use, useValid, thawTargets, profile, location, supplierLot, cellsPerVial, status, type, note, mycoplasma, extra, metrics, records }, save, `${target} · ${titles[action]}`, undefined, protocol.dirty);
   const stage = action === 'lot' || action === 'culture' ? 'stock' : action === 'thaw' ? 'thaw' : 'feed';
   const linked = executionProfile(p.profiles, p.culture);

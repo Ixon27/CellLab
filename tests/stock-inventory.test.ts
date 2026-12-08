@@ -34,7 +34,7 @@ describe('동결 바이알 재고', () => {
     const page = readout([]);
     const inventory = page.querySelector('section[aria-labelledby]');
     const heading = inventory?.querySelector(`#${inventory.getAttribute('aria-labelledby')}`);
-    expect(heading?.textContent).toBe('동결 · stock 재고');
+    expect(heading?.textContent).toBe('동결 재고');
     expect(heading?.getAttribute('tabindex')).toBe('-1');
     expect(inventory?.textContent).toContain('등록된 동결 재고가 없습니다.');
   });
@@ -44,17 +44,32 @@ describe('동결 바이알 재고', () => {
       stock('동결 A', 123_456_700, { passage: 0, origin: 'frozen', location: '탱크 2 · 랙 C', recovery: { status: 'poor', observedAt: at, note: '보존된 기록' } }),
       stock('지난 입고', 0),
     ]);
-    const current = page.querySelector('[aria-label="현재 재고 표"]');
-    expect(current?.querySelectorAll('th').map((cell) => cell.textContent)).toEqual(['이름', '보관 위치', '남은 바이알']);
-    const cells = current?.querySelectorAll('td') ?? [];
-    expect(cells[0]?.textContent).toContain('회복 불량');
-    expect(cells[0]?.textContent).toContain('P0');
-    expect(cells[0]?.querySelector('time')?.parentNode?.textContent).toContain('동결');
-    expect(cells[1]?.textContent).toBe('탱크 2 · 랙 C');
-    expect(cells[2]?.textContent).toContain('123,456,700개');
-    expect(cells[2]?.textContent).toContain('최초 123,456,789개');
+    const current = page.querySelector('[aria-label="현재 동결 재고"]');
+    const item = current?.querySelector('li');
+    expect(item?.textContent).toContain('동결 A');
+    expect(item?.textContent).toContain('회복 불량');
+    expect(item?.textContent).toContain('P0');
+    expect(item?.querySelector('time')?.parentNode?.textContent).toContain('동결');
+    expect(item?.textContent).toContain('탱크 2 · 랙 C');
+    expect(item?.textContent).toContain('123,456,700개');
+    expect(item?.textContent).toContain('최초 123,456,789개');
+    expect(page.textContent).toContain('1건 · 123,456,700바이알');
     expect(page.querySelector(exhaustedToggle)?.textContent.trim()).toBe('소진 기록 1개');
     expect(current?.textContent).not.toContain('지난 입고');
+  });
+
+  it('identifies equally named lots separately, even when one is exhausted or their order changes', () => {
+    const a = stock('frozen-a', 3, { label: 'P46' }), b = stock('frozen-b', 3, { label: 'P46' });
+    for (const rows of [[a, b], [b, a], [b, { ...a, vialsRemaining: 0 }]]) {
+      const page = readout(rows, a.id);
+      for (const row of rows) {
+        const item = page.querySelector(`[data-stock-id="${row.id}"]`);
+        expect(item?.textContent).toContain(`재고 ID ${row.id}`);
+        const name = `P46 · 재고 ID ${row.id}`;
+        expect(item?.querySelector(`button[aria-label="${name} 상세 열기"]`)).toBeTruthy();
+        expect(!!item?.querySelector(`button[aria-label="${name} 해동"]`)).toBe(row.vialsRemaining > 0);
+      }
+    }
   });
 
   it('keeps all-depleted inventory folded by default and exposes a selected historical record without a thaw action', () => {
@@ -65,13 +80,13 @@ describe('동결 바이알 재고', () => {
 
     const selected = readout(lots, '지난 입고');
     expect(selected.querySelector(exhaustedToggle)?.getAttribute('aria-expanded')).toBe('true');
-    const record = selected.querySelector('[aria-label="소진 기록 표"] tbody tr');
+    const record = selected.querySelector('[aria-label="소진 기록"] li');
     expect(record?.textContent).toContain('위치 미정');
     expect(record?.textContent).toContain('0개');
     expect(record?.querySelectorAll('button').map((button) => button.getAttribute('aria-label'))).toEqual(['지난 입고 상세 열기']);
 
     const revived = readout([stock('지난 입고', 1)]);
     expect(revived.querySelector(exhaustedToggle)).toBeNull();
-    expect(revived.querySelector('[aria-label="현재 재고 표"] button[aria-label="지난 입고 해동"]')?.textContent).toBe('해동');
+    expect(revived.querySelector('[aria-label="현재 동결 재고"] button[aria-label="지난 입고 해동"]')?.textContent).toBe('해동');
   });
 });

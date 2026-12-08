@@ -23,6 +23,8 @@ import { DeleteCultureDialog, RecordActions, recordTitle, type LineageWorkspace 
 import { formatRecordDate, recordKind, RecordBadge } from './record-display';
 import { QuickRecord } from './QuickRecord';
 
+import { stockIdentity } from './stock-identity';
+
 export const CULTURE_STATUS_LABELS: Record<CultureDto['status'], string> = {
   active: '활성',
   split: '계대 완료',
@@ -246,8 +248,8 @@ export function NodeDrawer({
     if (!lot) return;
     const message =
       lot.origin === 'frozen'
-        ? `동결을 취소합니다.\n\nstock ${lot.label}이 삭제되고, 동결로 종료된 배양은 다시 활성 배양이 됩니다.`
-        : `stock ${lot.label}을(를) 삭제할까요?`;
+        ? `동결을 취소합니다.\n\n${stockIdentity(lot)}이 삭제되고, 동결로 종료된 배양은 다시 활성 배양이 됩니다.`
+        : `${stockIdentity(lot)}을(를) 삭제할까요?`;
     if (!confirm(message)) return;
     try {
       await api(`/api/lots/${lot.id}`, { method: 'DELETE' });
@@ -259,7 +261,7 @@ export function NodeDrawer({
   }
   return (
     <aside aria-labelledby={`${id}-heading`} className="workbench-panel cell-selection">
-      <div onKeyDown={(e) => {
+      <div className="cell-inspector-chrome cell-control-glass" onKeyDown={(e) => {
         if (e.key !== 'Escape' || !switching || e.defaultPrevented) return;
         e.preventDefault();
         targetToggle.current?.focus();
@@ -272,6 +274,7 @@ export function NodeDrawer({
             <h3 id={`${id}-heading`} tabIndex={-1} data-selection-heading={node.id} className="cell-sel-title">
               {node.label}
             </h3>
+            {lot && <p className="cell-stock-ref">재고 ID <bdi>{lot.id}</bdi></p>}
           </div>
           <button
             type="button"
@@ -321,7 +324,7 @@ export function NodeDrawer({
                   {otherLots.length > 0 && (
                     <optgroup label="바이알">
                       {otherLots.map((l) => (
-                        <option key={l.id} value={l.id}>{l.label} · {l.vialsRemaining} 바이알</option>
+                        <option key={l.id} value={l.id}>{stockIdentity(l)} · {l.vialsRemaining} 바이알</option>
                       ))}
                     </optgroup>
                   )}

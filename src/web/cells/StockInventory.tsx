@@ -1,9 +1,10 @@
-import { ChevronRight } from 'lucide-react';
-import { useId, useState } from 'react';
+import { ChevronRight, MapPin } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
 import type { LotDto } from '../../shared/cell-line';
 import { RECOVERY_LABELS } from '../../shared/culture-operations';
 import { smallBtnCls } from '../components/Dialog';
 import { recordDateParts } from './record-display';
+import { stockIdentity } from './stock-identity';
 
 interface StockSelection {
   selectedId: string | null;
@@ -13,67 +14,50 @@ interface StockSelection {
 const vialCount = (count: number | null | undefined) => count == null ? '미기록' : `${count.toLocaleString('ko-KR')}개`;
 const recoveryTone = { unverified: undefined, confirmed: 'success', poor: 'danger' } as const;
 
-function StockTable({ lots, regionLabel, selectedId, onSelect, onThaw }: StockSelection & {
+function StockList({ lots, duplicateIds, regionLabel, selectedId, onSelect, onThaw }: StockSelection & {
   lots: readonly LotDto[];
+  duplicateIds: ReadonlySet<string>;
   regionLabel: string;
   onThaw?(lot: LotDto): void;
 }) {
   return (
-    <div className="cell-table-scroll" role="region" aria-label={regionLabel} tabIndex={0}>
-      <table className="cell-workspace-table cell-stock-table">
-        <thead>
-          <tr>
-            <th scope="col">이름</th>
-            <th scope="col">보관 위치</th>
-            <th scope="col" className="is-num">남은 바이알</th>
-          </tr>
-        </thead>
-        <tbody>
-          {lots.map((lot) => {
-            const selected = selectedId === lot.id;
-            const recovery = lot.recovery?.status;
-            return (
-              <tr key={lot.id} data-stock-id={lot.id} className={selected ? 'is-selected' : undefined}>
-                <td>
-                  <button
-                    type="button"
-                    className="cell-text-button cell-stock-label"
-                    aria-label={`${lot.label} 상세 열기`}
-                    aria-current={selected || undefined}
-                    onClick={() => onSelect(lot.id)}
-                  >
-                    {lot.label}
-                  </button>
-                  <div className="cell-stock-meta">
-                    <span>{lot.passage == null ? '계대 미정' : `P${lot.passage}`}</span>
-                    <span>{lot.origin === 'received' ? '입고' : '동결'} <time dateTime={lot.eventAt}>{recordDateParts(lot.eventAt).date}</time></span>
-                  </div>
-                  <div className="cell-stock-flags">
-                    {recovery ? <span className="cell-chip" data-tone={recoveryTone[recovery]}>{RECOVERY_LABELS[recovery]}</span> : <span>회복 미기록</span>}
-                    {lot.representativeThaw && <span>대표 해동 계획</span>}
-                  </div>
-                </td>
-                <td>{lot.location.trim() || <span className="cell-stock-secondary">위치 미정</span>}</td>
-                <td className="is-num">
-                  {lot.vialsRemaining == null ? <span className="cell-stock-secondary">미기록</span> : <strong className="cell-stock-quantity">{vialCount(lot.vialsRemaining)}</strong>}
-                  <span className="cell-stock-secondary cell-stock-initial">최초 {vialCount(lot.vialsInitial)}</span>
-                  {onThaw && lot.vialsRemaining > 0 && (
-                    <button type="button" className={`${smallBtnCls} cell-stock-thaw`} aria-label={`${lot.label} 해동`} onClick={() => onThaw(lot)}>
-                      해동
-                    </button>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <ul className="cell-stock-list" aria-label={regionLabel}>
+      {lots.map((lot) => {
+        const duplicate = duplicateIds.has(lot.id);
+        const identity = duplicate ? stockIdentity(lot) : lot.label;
+        const selected = selectedId === lot.id;
+        const recovery = lot.recovery?.status;
+        return (
+          <li key={lot.id} data-stock-id={lot.id} data-selected={selected || undefined}>
+            <div className="cell-stock-name">
+              <button type="button" className="cell-text-button cell-stock-label" aria-label={`${identity} 상세 열기`}
+                aria-current={selected || undefined} onClick={() => onSelect(lot.id)}>{lot.label}</button>
+              {duplicate && <span className="cell-stock-ref">재고 ID <bdi>{lot.id}</bdi></span>}
+            </div>
+            <div className="cell-stock-facts">
+              <span className="cell-stock-location"><MapPin size={13} aria-hidden /><span>{lot.location.trim() || '위치 미정'}</span></span>
+              <span>{lot.passage == null ? '계대 미정' : `P${lot.passage}`}</span>
+              <span>{lot.origin === 'received' ? '입고' : '동결'} <time dateTime={lot.eventAt}>{recordDateParts(lot.eventAt).date}</time></span>
+            </div>
+            <div className="cell-stock-status">
+              {recovery ? <span className="cell-chip" data-tone={recoveryTone[recovery]}>{RECOVERY_LABELS[recovery]}</span> : <span>회복 미기록</span>}
+              {lot.representativeThaw && <span>대표 해동 계획</span>}
+            </div>
+            <div className="cell-stock-balance">
+              <span>남음 <strong>{vialCount(lot.vialsRemaining)}</strong></span>
+              <span className="cell-stock-initial">최초 {vialCount(lot.vialsInitial)}</span>
+              {onThaw && lot.vialsRemaining > 0 && <button type="button" className={smallBtnCls} aria-label={`${identity} 해동`} onClick={() => onThaw(lot)}>해동</button>}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
-function ExhaustedStocks({ lots, historySelection, selectedId, onSelect }: StockSelection & {
+function ExhaustedStocks({ lots, duplicateIds, historySelection, selectedId, onSelect }: StockSelection & {
   lots: readonly LotDto[];
+  duplicateIds: ReadonlySet<string>;
   historySelection: string | null;
 }) {
   const id = useId();
@@ -95,7 +79,7 @@ function ExhaustedStocks({ lots, historySelection, selectedId, onSelect }: Stock
         <ChevronRight size={15} aria-hidden /> 소진 기록 {lots.length}개
       </button>
       <div id={id} hidden={!open}>
-        {open && <StockTable lots={lots} regionLabel="소진 기록 표" selectedId={selectedId} onSelect={onSelect} />}
+        {open && <StockList lots={lots} duplicateIds={duplicateIds} regionLabel="소진 기록" selectedId={selectedId} onSelect={onSelect} />}
       </div>
     </div>
   );
@@ -107,34 +91,38 @@ export function StockInventory({ headingId, lots, historySelection, selectedId, 
   historySelection: string | null;
   onThaw(lot: LotDto): void;
 }) {
-  const current: LotDto[] = [];
-  const exhausted: LotDto[] = [];
-  let remaining = 0;
-  let unknown = 0;
-  for (const lot of lots) {
-    if (lot.vialsRemaining === 0) {
-      exhausted.push(lot);
-    } else {
-      current.push(lot);
-      if (lot.vialsRemaining == null) unknown += 1;
-      else remaining += lot.vialsRemaining;
+  const { current, exhausted, remaining, unknown, duplicateIds } = useMemo(() => {
+    const current: LotDto[] = [], exhausted: LotDto[] = [];
+    const firstId = new Map<string, string>(), duplicateIds = new Set<string>();
+    let remaining = 0, unknown = 0;
+    for (const lot of lots) {
+      const key = lot.label.trim().normalize('NFC').toLowerCase();
+      const first = firstId.get(key);
+      if (first === undefined) firstId.set(key, lot.id);
+      else { duplicateIds.add(first); duplicateIds.add(lot.id); }
+      if (lot.vialsRemaining === 0) exhausted.push(lot);
+      else {
+        current.push(lot);
+        if (lot.vialsRemaining == null) unknown++;
+        else remaining += lot.vialsRemaining;
+      }
     }
-  }
-  const summary = unknown
-    ? `확인된 바이알 ${vialCount(remaining)} · 수량 미기록 ${unknown}건`
-    : `남은 바이알 ${vialCount(remaining)} · 재고 ${current.length}건`;
+    return { current, exhausted, remaining, unknown, duplicateIds };
+  }, [lots]);
+  const total = remaining.toLocaleString('ko-KR');
+  const summary = unknown ? `${current.length}건 · 확인된 ${total}바이알 · 수량 미기록 ${unknown}건` : `${current.length}건 · ${total}바이알`;
   return (
     <section className="workbench-panel cell-ws-stock nokey" aria-labelledby={headingId}>
       <div className="cell-panel-heading">
-        <h3 id={headingId} tabIndex={-1}>동결 · stock 재고</h3>
+        <h3 id={headingId} tabIndex={-1}>동결 재고</h3>
         <span>{summary}</span>
       </div>
       <div data-stock-section="current">
         {current.length > 0
-          ? <StockTable lots={current} regionLabel="현재 재고 표" selectedId={selectedId} onSelect={onSelect} onThaw={onThaw} />
+          ? <StockList lots={current} duplicateIds={duplicateIds} regionLabel="현재 동결 재고" selectedId={selectedId} onSelect={onSelect} onThaw={onThaw} />
           : <p className="cell-empty">{exhausted.length ? '남은 바이알이 없습니다.' : '등록된 동결 재고가 없습니다.'}</p>}
       </div>
-      {exhausted.length > 0 && <ExhaustedStocks lots={exhausted} historySelection={historySelection} selectedId={selectedId} onSelect={onSelect} />}
+      {exhausted.length > 0 && <ExhaustedStocks lots={exhausted} duplicateIds={duplicateIds} historySelection={historySelection} selectedId={selectedId} onSelect={onSelect} />}
     </section>
   );
 }

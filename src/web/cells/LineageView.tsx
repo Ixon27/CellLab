@@ -109,7 +109,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
     ? focusPlateNo : undefined;
   const [hideEnded, setHideEnded] = useState(false);
   const hiddenSelection = hideEnded && graph.nodes.some((n) => n.id === selected && n.kind === 'culture' && n.status !== 'active');
-  const [compactPane, setCompactPane] = useState<CompactPane>(focusNodeId ? 'details' : 'graph');
+  const [compactPane, setCompactPane] = useState<CompactPane>('graph');
   const [expanded, setExpanded] = useState(() => new Set(selectedPlate !== undefined && selected ? [selected] : []));
   const [filterCulture, setFilterCulture] = useState('');
   const [filterType, setFilterType] = useState('');

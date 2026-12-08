@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 import { Dialog, primaryBtnCls, smallBtnCls, smallGhostBtnCls } from '../components/Dialog';
 import { useResolvedTheme } from '../state/theme';
 import {
-  lineageScreenPoint, lineageZoomLevel, pickLineageNode, placeLineageLabels, readableViewport, reframeViewport,
+  lineageScreenPoint, lineageZoomLevel, pickLineageNode, placeLineageLabels, readableViewport, readingBranch, reframeViewport,
   type GraphSize, type LineageAnchor,
 } from './lineage-viewport';
 
@@ -148,6 +148,11 @@ function GraphAnnotations({
   );
 }
 
+function ZoomReadout() {
+  const percent = useStore((state) => Math.round(state.transform[2] * 100));
+  return <span className="cell-graph-zoom" title="현재 배율" aria-label={`현재 배율 ${percent}%`}>{percent}%</span>;
+}
+
 interface Props<N extends CaptionedNode, E extends Edge> {
   nodes: N[];
   edges: E[];
@@ -193,7 +198,8 @@ export function LineageGraphPanel<N extends CaptionedNode, E extends Edge>({
   // The portal always targets the same host. Moving that host leaves React Flow, its SVG and its store mounted.
   const [host] = useState(() => document.createElement('div'));
   const lastFrame = useRef<Frame | null>(null);
-  const inlineView = useRef<(Frame & { viewport: Viewport }) | null>(null);
+  const manualCamera = useRef(false);
+  const inlineView = useRef<(Frame & { viewport: Viewport; manual: boolean }) | null>(null);
   const inlineHeight = useRef<number>();
   const returnToSelection = useRef(false);
   const chosenOnCanvas = useRef<string>();
@@ -201,6 +207,7 @@ export function LineageGraphPanel<N extends CaptionedNode, E extends Edge>({
   const selected = useMemo(() => nodes.find((node) => node.selected), [nodes]);
   const target = selected ?? nodes[0];
   const anchor = useMemo(() => target && nodeAnchor(target), [target]);
+  const branch = useMemo(() => target && readingBranch(target, nodesById, edges), [target, nodesById, edges]);
 
   useLayoutEffect(() => {
     (focused ? focusMount : inlineMount).current?.append(host);
@@ -223,8 +230,9 @@ export function LineageGraphPanel<N extends CaptionedNode, E extends Edge>({
     const element = canvas.current;
     if (!element || !ready) return;
     const placeViewport = () => {
-      if (!anchor) {
+      if (!anchor || !branch) {
         lastFrame.current = null;
+        manualCamera.current = false;
         if (!focused) inlineView.current = null;
         return;
       }
@@ -236,19 +244,21 @@ export function LineageGraphPanel<N extends CaptionedNode, E extends Edge>({
       if (!focused && inlineView.current) {
         const saved = inlineView.current;
         inlineView.current = null;
+        manualCamera.current = saved.manual;
         const savedNode = nodesById.get(saved.anchor.id);
         const current = savedNode && nodeAnchor(savedNode);
         void setViewport(current
           ? reframeViewport(saved.viewport, saved.size, size, current.x - saved.anchor.x, current.y - saved.anchor.y)
-          : readableViewport(anchor, size));
+          : readableViewport(branch, size));
         return;
       }
 
       const sameNode = previous?.anchor.id === anchor.id;
       const pickedOnCanvas = chosenOnCanvas.current === anchor.id;
       if (!sameNode) chosenOnCanvas.current = undefined;
-      if (!previous || (!sameNode && !pickedOnCanvas)) {
-        void setViewport(readableViewport(anchor, size));
+      if ((!sameNode && !pickedOnCanvas) || !previous) manualCamera.current = false;
+      if (!previous || !manualCamera.current) {
+        void setViewport(readableViewport(branch, size));
         return;
       }
       const dx = sameNode ? anchor.x - previous.anchor.x : 0;
@@ -261,10 +271,11 @@ export function LineageGraphPanel<N extends CaptionedNode, E extends Edge>({
     const observer = new ResizeObserver(placeViewport);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [anchor, focused, ready, nodesById, getViewport, setViewport]);
+  }, [anchor, branch, focused, ready, nodesById, getViewport, setViewport]);
 
   const expand = () => {
-    if (lastFrame.current) inlineView.current = { ...lastFrame.current, viewport: getViewport() };
+    if (lastFrame.current) inlineView.current = { ...lastFrame.current, viewport: getViewport(), manual: manualCamera.current };
+    manualCamera.current = true;
     inlineHeight.current = inlineMount.current?.offsetHeight;
     setToolsOpen(false);
     setReceiveOpen(false);
@@ -277,11 +288,15 @@ export function LineageGraphPanel<N extends CaptionedNode, E extends Edge>({
   };
   const recenter = () => {
     const element = canvas.current;
-    if (anchor && element) void setViewport(readableViewport(anchor, { width: element.clientWidth, height: element.clientHeight }));
+    if (branch && element) {
+      manualCamera.current = false;
+      void setViewport(readableViewport(branch, { width: element.clientWidth, height: element.clientHeight }));
+    }
   };
   const fitAll = () => {
     const element = canvas.current;
     if (element && nodes.length) {
+      manualCamera.current = true;
       void setViewport(getViewportForBounds(getNodesBounds(nodes), element.clientWidth, element.clientHeight, 0, 1, 0.16));
     }
   };
@@ -292,6 +307,7 @@ export function LineageGraphPanel<N extends CaptionedNode, E extends Edge>({
   };
   const activateNode = (node: N) => {
     onActivateNode(node, (id) => {
+      manualCamera.current = true;
       chosenOnCanvas.current = id === anchor?.id ? undefined : id;
     });
   };
@@ -381,13 +397,14 @@ export function LineageGraphPanel<N extends CaptionedNode, E extends Edge>({
               <button type="button" className={smallBtnCls} onClick={() => openReceive('culture')}><Plus size={13} aria-hidden /> 배양 상태로 입고</button>
             </div>
           </div>
-          <div className="cell-graph-navigation" role="group" aria-label="계보 탐색">
-            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={() => void zoomIn()} aria-label="확대" title="확대"><Plus size={15} aria-hidden /></button>
-            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={() => void zoomOut()} aria-label="축소" title="축소"><Minus size={15} aria-hidden /></button>
-            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={fitAll}><Maximize size={14} aria-hidden /> 전체 계보 맞춤</button>
+          <div className="cell-graph-tool-track"><div className="cell-graph-navigation cell-control-glass" role="group" aria-label="계보 탐색">
+            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={() => { manualCamera.current = true; void zoomOut(); }} aria-label="축소" title="축소"><Minus size={15} aria-hidden /></button>
+            <ZoomReadout />
+            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={() => { manualCamera.current = true; void zoomIn(); }} aria-label="확대" title="확대"><Plus size={15} aria-hidden /></button>
             <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={recenter} title={selected?.ariaLabel}>
-              <LocateFixed size={14} aria-hidden /> {selected ? '선택 항목 중심' : '읽기 위치'}
+              <LocateFixed size={14} aria-hidden /> 선택 주변 보기
             </button>
+            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={fitAll}><Maximize size={14} aria-hidden /> 전체 계보 맞춤</button>
             {!focused && onShowSelection && (
               <button
                 type="button"
@@ -403,7 +420,7 @@ export function LineageGraphPanel<N extends CaptionedNode, E extends Edge>({
                 날짜별 기록으로 이동
               </button>
             )}
-          </div>
+          </div></div>
           {hideEnded && (
             <div className="cell-graph-filter-status">
               <span className="cell-chip" data-tone="accent">종료된 배양 숨김</span>
@@ -448,6 +465,7 @@ export function LineageGraphPanel<N extends CaptionedNode, E extends Edge>({
               nodesDraggable={false}
               nodesConnectable={false}
               onInit={() => setReady(true)}
+              onMoveStart={(event) => { if (event) manualCamera.current = true; }}
               onNodeClick={(_, node) => activateNode(node)}
               onEdgeClick={(_, edge) => onActivateEdge(edge)}
               minZoom={0.001}

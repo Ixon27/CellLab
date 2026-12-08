@@ -434,17 +434,57 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 .cell-graph-options label {
   margin-right: 4px;
 }
-.cell-graph-navigation {
+.cell-graph-tool-track {
   display: flex;
+  padding: 8px 12px 6px;
+  background: var(--pr-canvas);
+}
+.cell-graph-navigation {
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 4px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--pr-line);
+  gap: 2px;
+  padding: 3px 5px;
+  border-radius: 17px;
 }
 .cell-graph-navigation button {
-  min-width: 28px;
-  min-height: 28px;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: 13px;
+}
+.cell-graph-zoom {
+  min-width: 4ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--pr-fg);
+}
+.cell-inspector-chrome {
+  margin: -6px -6px 10px;
+  padding: 11px 12px;
+  border-radius: 14px;
+}
+/* Only the navigation island and selection header get material. Records and type remain on solid surfaces. */
+.cell-control-glass {
+  color: var(--pr-fg);
+  background: var(--pr-surface);
+  border: 1px solid var(--pr-line-strong);
+}
+@supports (backdrop-filter: blur(1px)) {
+  @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
+    .cell-control-glass {
+      background: linear-gradient(135deg, color-mix(in srgb, var(--pr-surface) 90%, transparent), color-mix(in srgb, var(--pr-accent) 13%, transparent) 76%, color-mix(in srgb, var(--pr-surface) 66%, transparent)), color-mix(in srgb, var(--pr-reading) 63%, transparent);
+      border-color: color-mix(in srgb, var(--pr-accent) 22%, var(--pr-line-strong));
+      box-shadow: inset 0 1px 0 color-mix(in srgb, white 54%, transparent), 0 2px 6px color-mix(in srgb, var(--pr-fg) 8%, transparent);
+      backdrop-filter: blur(14px) saturate(135%);
+    }
+    [data-theme='dark'] .cell-control-glass {
+      box-shadow: inset 0 1px 0 #ffffff24, 0 2px 6px #0003;
+    }
+  }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  .cell-control-glass { border-color: currentColor; }
 }
 .cell-graph {
   /* Keep the wheel zoom hit area confined to the actual canvas. */
@@ -921,55 +961,73 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
 .cell-log-date span {
   color: var(--pr-fg-muted);
 }
-.cell-stock-table {
-  table-layout: fixed;
-  min-width: 18rem;
+.cell-ws-stock .cell-panel-heading {
+  gap: 8px;
 }
-.cell-stock-table th {
-  white-space: normal;
+.cell-ws-stock .cell-panel-heading h3 {
+  margin-right: 0;
 }
-.cell-stock-table th:first-child {
-  width: 42%;
+.cell-ws-stock .cell-panel-heading span {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
-.cell-stock-table th.is-num {
-  width: 27%;
+.cell-ws-stock .cell-panel-heading span::before {
+  content: '·';
+  margin-right: 8px;
 }
-.cell-stock-table td {
-  vertical-align: top;
+.cell-stock-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  list-style: none;
+}
+.cell-stock-list > li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 6px;
+  padding: 11px 13px;
+  border: 1px solid var(--pr-line-strong);
+  border-radius: 10px;
+  background: var(--pr-surface);
+  color: var(--pr-fg);
   overflow-wrap: anywhere;
 }
+.cell-stock-list > li[data-selected] {
+  border-color: var(--pr-accent);
+  box-shadow: inset 3px 0 var(--pr-accent);
+}
+.cell-stock-name { display: grid; justify-items: start; gap: 3px; }
 .cell-stock-label {
   max-width: 100%;
+  text-align: start;
   overflow-wrap: anywhere;
+  font-size: 15px;
   font-weight: 600;
   text-decoration: underline;
+  text-decoration-color: var(--pr-line-strong);
   text-underline-offset: 3px;
 }
-.cell-stock-meta,
-.cell-stock-flags {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 8px;
-  margin-top: 3px;
-  font-size: 11px;
+.cell-stock-label:hover { text-decoration-color: currentColor; }
+.cell-stock-ref, .cell-stock-facts, .cell-stock-status, .cell-stock-initial {
+  font-size: 12px;
   color: var(--pr-fg-muted);
 }
-.cell-stock-secondary {
-  font-size: 11px;
-  color: var(--pr-fg-muted);
+.cell-stock-ref bdi { font-family: ui-monospace, monospace; color: var(--pr-fg); overflow-wrap: anywhere; }
+.cell-stock-facts, .cell-stock-status, .cell-stock-balance { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.cell-stock-location { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--pr-fg); }
+.cell-stock-location svg { flex: none; color: var(--pr-fg-muted); }
+.cell-stock-balance {
+  padding-top: 7px;
+  margin-top: auto;
+  border-top: 1px solid var(--pr-line);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-.cell-stock-quantity {
-  display: block;
-  font-size: 15px;
-}
-.cell-stock-initial {
-  display: block;
-  margin-top: 2px;
-}
-.cell-stock-thaw {
-  margin-top: 5px;
-}
+.cell-stock-balance strong { font-size: 16px; }
+.cell-stock-balance button { min-height: 28px; margin-inline-start: auto; }
 .cell-stock-exhausted {
   border-top: 1px solid var(--pr-line);
 }
