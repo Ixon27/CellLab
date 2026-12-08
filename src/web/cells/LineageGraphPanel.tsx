@@ -1,14 +1,12 @@
-import { getNodesBounds, MiniMap, ReactFlow, useReactFlow, useStore } from '@xyflow/react';
-import type { Edge, Node, NodeTypes, Viewport, XYPosition } from '@xyflow/react';
+import { getNodesBounds, ReactFlow, useReactFlow, useStore } from '@xyflow/react';
+import type { Edge, Node, NodeTypes, Viewport } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { ChevronDown, LocateFixed, Maximize, Maximize2, Minus, Plus } from 'lucide-react';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Dialog, primaryBtnCls, smallBtnCls, smallGhostBtnCls } from '../components/Dialog';
 import { useResolvedTheme } from '../state/theme';
-import { MIN_LINEAGE_ZOOM, overviewViewport, readableViewport, readingBranch, reframeViewport, type GraphSize } from './lineage-viewport';
-
-type CameraMode = 'branch' | 'all' | 'manual';
+import { fitLineageViewport, readableViewport, reframeViewport, type GraphSize } from './lineage-viewport';
 
 interface Frame {
   size: GraphSize;
@@ -19,12 +17,9 @@ function nodeAnchor({ id, position, width = 0, height = 0 }: Node) {
   return { id, x: position.x + width / 2, y: position.y + height / 2 };
 }
 
-function ZoomReadout({ host }: { host: HTMLElement }) {
-  // Only this readout subscribes to zoom. One inherited unit keeps text in its own card at screen size.
-  const zoom = useStore((state) => state.transform[2]);
-  useLayoutEffect(() => { host.style.setProperty('--cell-graph-pixel', (1 / zoom) + 'px'); }, [host, zoom]);
-  const percent = Math.round(zoom * 100);
-  return <span className="cell-graph-zoom" title="현재 배율" aria-label={`현재 배율 ${percent}%`}>{percent}%</span>;
+function ZoomReadout() {
+  const value = useStore(({ transform }) => transform[2] < 0.01 ? '1% 미만' : Math.round(transform[2] * 100) + '%');
+  return <span className="cell-graph-zoom" title="현재 배율" aria-label={`현재 배율 ${value}`}>{value}</span>;
 }
 
 interface Props<N extends Node, E extends Edge> {
@@ -53,9 +48,6 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
 }: Props<N, E>) {
   const theme = useResolvedTheme();
   const { getViewport, setViewport, zoomIn, zoomOut } = useReactFlow<N, E>();
-  const compact = useStore((state) => state.transform[2] < 0.84);
-  const atMinimum = useStore((state) => state.transform[2] <= MIN_LINEAGE_ZOOM + 1e-6);
-  const [needsMap, setNeedsMap] = useState(false);
   const [ready, setReady] = useState(false);
   const [focused, setFocused] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -72,17 +64,13 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
   // The portal always targets the same host. Moving that host leaves React Flow, its SVG and its store mounted.
   const [host] = useState(() => document.createElement('div'));
   const lastFrame = useRef<Frame | null>(null);
-  const mode = useRef<CameraMode>('branch');
-  const inlineView = useRef<(Frame & { viewport: Viewport; mode: CameraMode }) | null>(null);
+  const inlineView = useRef<(Frame & { viewport: Viewport }) | null>(null);
   const inlineHeight = useRef<number>();
   const returnToSelection = useRef(false);
   const chosenOnCanvas = useRef<string>();
-  const nodesById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
-  const bounds = useMemo(() => nodes.length ? getNodesBounds(nodes) : undefined, [nodes]);
   const selected = useMemo(() => nodes.find((node) => node.selected), [nodes]);
   const target = selected ?? nodes[0];
   const anchor = useMemo(() => target && nodeAnchor(target), [target]);
-  const branch = useMemo(() => target && readingBranch(target, nodesById, edges), [target, nodesById, edges]);
 
   useLayoutEffect(() => {
     (focused ? focusMount : inlineMount).current?.append(host);
@@ -105,38 +93,32 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
     const element = canvas.current;
     if (!element || !ready) return;
     const placeViewport = () => {
-      if (!anchor || !branch || !bounds) {
+      if (!anchor) {
         lastFrame.current = null;
-        mode.current = 'branch';
-        setNeedsMap(false);
         if (!focused) inlineView.current = null;
         return;
       }
       const size = { width: element.clientWidth, height: element.clientHeight };
       if (!size.width || !size.height) return;
-      const all = overviewViewport(bounds, size, anchor);
-      setNeedsMap(all.needsMap);
       const previous = lastFrame.current;
       lastFrame.current = { size, anchor };
 
       if (!focused && inlineView.current) {
         const saved = inlineView.current;
         inlineView.current = null;
-        mode.current = saved.mode;
-        const savedNode = nodesById.get(saved.anchor.id);
+        const savedNode = nodes.find((node) => node.id === saved.anchor.id);
         const current = savedNode && nodeAnchor(savedNode);
-        void setViewport(saved.mode === 'all' ? all.viewport : current
+        void setViewport(current
           ? reframeViewport(saved.viewport, saved.size, size, current.x - saved.anchor.x, current.y - saved.anchor.y)
-          : readableViewport(branch, size));
+          : readableViewport(anchor, size));
         return;
       }
 
       const sameNode = previous?.anchor.id === anchor.id;
       const pickedOnCanvas = chosenOnCanvas.current === anchor.id;
       if (!sameNode) chosenOnCanvas.current = undefined;
-      if ((!sameNode && !pickedOnCanvas) || !previous) mode.current = 'branch';
-      if (!previous || mode.current !== 'manual') {
-        void setViewport(mode.current === 'all' ? all.viewport : readableViewport(branch, size));
+      if (!previous || (!sameNode && !pickedOnCanvas)) {
+        void setViewport(readableViewport(anchor, size));
         return;
       }
       const dx = sameNode ? anchor.x - previous.anchor.x : 0;
@@ -149,11 +131,10 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
     const observer = new ResizeObserver(placeViewport);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [anchor, bounds, branch, focused, ready, nodesById, getViewport, setViewport]);
+  }, [anchor, focused, ready, nodes, getViewport, setViewport]);
 
   const expand = () => {
-    if (lastFrame.current) inlineView.current = { ...lastFrame.current, viewport: getViewport(), mode: mode.current };
-    if (mode.current !== 'all') mode.current = 'manual';
+    if (lastFrame.current) inlineView.current = { ...lastFrame.current, viewport: getViewport() };
     inlineHeight.current = inlineMount.current?.offsetHeight;
     setToolsOpen(false);
     setReceiveOpen(false);
@@ -166,23 +147,13 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
   };
   const recenter = () => {
     const element = canvas.current;
-    if (branch && element) {
-      mode.current = 'branch';
-      void setViewport(readableViewport(branch, { width: element.clientWidth, height: element.clientHeight }));
-    }
+    if (anchor && element) void setViewport(readableViewport(anchor, { width: element.clientWidth, height: element.clientHeight }));
   };
   const fitAll = () => {
     const element = canvas.current;
-    if (element && bounds && anchor) {
-      mode.current = 'all';
-      void setViewport(overviewViewport(bounds, { width: element.clientWidth, height: element.clientHeight }, anchor).viewport);
+    if (element && nodes.length) {
+      void setViewport(fitLineageViewport(getNodesBounds(nodes), { width: element.clientWidth, height: element.clientHeight }));
     }
-  };
-  const moveMap = (point: XYPosition) => {
-    const element = canvas.current;
-    if (!element || !bounds) return;
-    mode.current = 'manual';
-    void setViewport(overviewViewport(bounds, { width: element.clientWidth, height: element.clientHeight }, point, getViewport().zoom).viewport);
   };
   const openReceive = (kind: 'lot' | 'culture') => {
     receiveButton.current?.focus({ preventScroll: true });
@@ -191,7 +162,6 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
   };
   const activateNode = (node: N) => {
     onActivateNode(node, (id) => {
-      mode.current = 'manual';
       chosenOnCanvas.current = id === anchor?.id ? undefined : id;
     });
   };
@@ -282,13 +252,13 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
             </div>
           </div>
           <div className="cell-graph-tool-track"><div className="cell-graph-navigation cell-control-glass" role="group" aria-label="계보 탐색">
-            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate || atMinimum} onClick={() => { mode.current = 'manual'; void zoomOut(); }} aria-label="축소" title={atMinimum ? '이름을 읽을 수 있는 최소 배율' : '축소'}><Minus size={15} aria-hidden /></button>
-            <ZoomReadout host={host} />
-            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={() => { mode.current = 'manual'; void zoomIn(); }} aria-label="확대" title="확대"><Plus size={15} aria-hidden /></button>
+            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={() => void zoomOut()} aria-label="축소" title="축소"><Minus size={15} aria-hidden /></button>
+            <ZoomReadout />
+            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={() => void zoomIn()} aria-label="확대" title="확대"><Plus size={15} aria-hidden /></button>
             <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={recenter} title={selected?.ariaLabel}>
-              <LocateFixed size={14} aria-hidden /> 선택 주변 보기
+              <LocateFixed size={14} aria-hidden /> {selected ? '선택 위치' : '읽기 위치'}
             </button>
-            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={fitAll}><Maximize size={14} aria-hidden /> {needsMap ? '전체 지도 보기' : '전체 계보 맞춤'}</button>
+            <button type="button" className={smallGhostBtnCls} disabled={!canNavigate} onClick={fitAll}><Maximize size={14} aria-hidden /> 전체 계보 맞춤</button>
             {!focused && onShowSelection && (
               <button
                 type="button"
@@ -316,29 +286,18 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
               )}
             </div>
           )}
-          <div ref={canvas} className="cell-graph" data-compact={compact || undefined} role="region" aria-label="계보 도면" tabIndex={needsMap && compact ? 0 : undefined} onWheelCapture={(event) => {
+          <div ref={canvas} className="cell-graph" role="region" aria-label="계보 도면" onWheelCapture={(event) => {
             // Chromium can scroll the page on the compositor before dispatching a wheel event.
             // If that moved the canvas under the pointer, don't apply the same delta again as zoom.
             if (!event.cancelable) event.stopPropagation();
           }} onKeyDownCapture={(event) => {
-            if (event.target === event.currentTarget && needsMap && compact) {
-              const dx = Number(event.key === 'ArrowRight') - Number(event.key === 'ArrowLeft');
-              const dy = Number(event.key === 'ArrowDown') - Number(event.key === 'ArrowUp');
-              if (dx || dy) {
-                event.preventDefault();
-                const { x, y, zoom } = getViewport();
-                const { clientWidth, clientHeight } = event.currentTarget;
-                moveMap({ x: (clientWidth * (0.5 + dx / 2) - x) / zoom, y: (clientHeight * (0.5 + dy / 2) - y) / zoom });
-                return;
-              }
-            }
             if (event.key !== 'Enter' && event.key !== ' ') return;
             const element = event.target;
             if (!(element instanceof Element)) return;
             const id = element.getAttribute('data-id');
             if (!id) return;
             if (element.matches('.react-flow__node')) {
-              const node = nodesById.get(id);
+              const node = nodes.find((node) => node.id === id);
               if (!node) return;
               event.preventDefault();
               event.stopPropagation();
@@ -360,10 +319,9 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
               nodesDraggable={false}
               nodesConnectable={false}
               onInit={() => setReady(true)}
-              onMoveStart={(event) => { if (event) mode.current = 'manual'; }}
               onNodeClick={(_, node) => activateNode(node)}
               onEdgeClick={(_, edge) => onActivateEdge(edge)}
-              minZoom={MIN_LINEAGE_ZOOM}
+              minZoom={0.001}
               panOnScroll={false}
               zoomOnScroll={canNavigate}
               preventScrolling={canNavigate}
@@ -371,14 +329,6 @@ export function LineageGraphPanel<N extends Node, E extends Edge>({
               proOptions={{ hideAttribution: true }}
             />
           </div>
-          {needsMap && compact && (
-            <div className="cell-map-strip" onPointerDownCapture={() => { mode.current = 'manual'; }}>
-              <MiniMap<N> style={{ width: 152, height: 54 }} ariaLabel="전체 계보 위치 지도" pannable
-                nodeColor="var(--pr-fg-muted)" maskColor="var(--pr-hover)" maskStrokeColor="var(--pr-accent)" maskStrokeWidth={2}
-                onClick={(_, point) => moveMap(point)} />
-              <div><strong>전체 지도</strong><p>파란 테두리가 현재 범위입니다. 지도를 누르거나 도면에서 방향키로 이동하세요.</p></div>
-            </div>
-          )}
         </div>,
         host,
       )}

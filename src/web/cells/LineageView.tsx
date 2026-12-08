@@ -24,20 +24,15 @@ type PlateNode = Node<{ cultureId: string; no: number; status: PlateStatus; name
 type FlowNode = StockNode | PlateNode;
 /** An edge carries the record of the operation that drew it, so clicking it opens that record. */
 type FlowEdge = Edge<{ logId: string | null }>;
-const edgeLabelPadding: [number, number] = [2, 2];
 const emptyGraph: LineageGraph = { nodes: [], edges: [] };
 const emptyLogs: CellLineLogDto[] = [];
 const journalLogTypes = Object.entries({ thaw: '해동', ...logLabels });
 function StockCard({ data, selected }: NodeProps<StockNode>) {
   const n = data.work;
-  // An underscore is not a Unicode line-break opportunity. Preserve the actual label, but let its parts wrap.
-  const title = useMemo(() => n.label.includes('_') ? n.label.split('_').map((part, i) => (
-    <Fragment key={i}>{i > 0 && <>_<wbr /></>}{part}</Fragment>
-  )) : n.label, [n.label]);
   return (
     <div className={`cell-graph-node ${selected ? 'is-selected' : ''}`}>
       <Handle type="target" position={Position.Left} />
-      <strong title={n.label}>{title}</strong>
+      <strong title={n.label}>{n.label}</strong>
       <div className="cell-node-meta">
         {n.kind === 'lot' ? <TestTube size={12} aria-hidden /> : <FlaskConical size={12} aria-hidden />}
         <span aria-hidden className={`cell-status-dot status-${n.status}`} />
@@ -299,7 +294,6 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
             target: e.target,
             type: 'smoothstep',
             label: e.protocolChanges ? `${name} · 변경 ${e.protocolChanges}` : name,
-            labelBgPadding: edgeLabelPadding,
             ariaLabel: e.logId ? `${name} 기록 열기` : name,
             focusable: Boolean(e.logId),
             ariaRole: e.logId ? 'button' : undefined,
