@@ -541,7 +541,9 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   background: var(--pr-canvas);
 }
 .cell-graph .react-flow__edge-path {
-  stroke: var(--pr-line-strong);
+  stroke: var(--pr-fg-dim);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
 }
 .cell-graph .react-flow__edge-text {
   fill: var(--pr-fg-muted);
@@ -559,116 +561,73 @@ html[data-desktop='darwin'] .cell-titlebar-tools {
   fill: var(--pr-fg);
   font-weight: 600;
 }
-/* In overview, keep branch geometry and selected connections, not unreadably scaled badges. */
-.cell-graph[data-overview] .react-flow__edge:not(.is-adjacent) .react-flow__edge-path {
-  vector-effect: non-scaling-stroke;
-  stroke-width: 0.85px;
-}
-.cell-graph[data-overview] :is(.react-flow__edge-text, .react-flow__edge-textbg) {
-  visibility: hidden;
-}
-.cell-graph[data-overview] :is(.cell-graph-node, .cell-graph-plate) {
-  background: var(--pr-sunken);
-}
-.cell-graph[data-overview] .cell-graph-node > p,
-.cell-graph[data-overview] .cell-node-meta :is(svg, button, .cell-node-sop),
-.cell-graph[data-overview='far'] :is(.cell-graph-node, .cell-graph-plate) > :not(.react-flow__handle) {
-  display: none;
-}
-.cell-graph[data-overview='compact'] .cell-graph-node > strong {
-  display: block;
-  font-size: 22px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.cell-graph[data-overview='compact'] .cell-node-meta,
-.cell-graph[data-overview='compact'] .cell-graph-plate > span {
-  font-size: 20px;
-}
-.cell-graph[data-overview='compact'] .cell-graph-plate {
+.cell-graph:not([data-compact]) .cell-graph-node { display: grid; align-content: center; }
+/* Simplify inside each real card, never into detached labels. Pixel units compensate for the canvas transform. */
+.cell-graph[data-compact] :is(.react-flow__edge-text, .react-flow__edge-textbg),
+.cell-graph[data-compact] .cell-graph-node > p,
+.cell-graph[data-compact] .cell-node-meta :is(svg, button, .cell-node-sop) { display: none; }
+.cell-graph[data-compact] :is(.cell-graph-node, .cell-graph-plate) {
   display: grid;
   align-content: center;
-  gap: 0;
-  padding-block: 0;
-  line-height: 21px;
-  font-size: 20px;
+  justify-content: stretch;
+  gap: calc(1.5 * var(--cell-graph-pixel, 1px));
+  padding: calc(2 * var(--cell-graph-pixel, 1px)) calc(3.5 * var(--cell-graph-pixel, 1px));
+  background: var(--pr-surface);
+  border-width: var(--cell-graph-pixel, 1px);
+  border-radius: calc(6 * var(--cell-graph-pixel, 1px));
   opacity: 1;
 }
-.cell-graph[data-overview='compact'] :is(.cell-graph-node > strong, .cell-node-meta) {
-  pointer-events: none;
-}
-.cell-graph[data-overview='far'] :is(.cell-graph-node, .cell-graph-plate):not(.is-selected) {
-  border-color: var(--pr-fg-dim);
-}
-.cell-graph-annotations {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  pointer-events: none;
-  overflow: clip;
-}
-.cell-graph-dots {
-  width: 100%;
-  height: 100%;
-}
-.cell-graph-dots path {
-  vector-effect: non-scaling-stroke;
-  stroke: var(--pr-fg-muted);
-  stroke-width: 3px;
-  stroke-linecap: round;
-}
-.cell-graph-pin {
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  transform: translate(-50%, -50%);
-  border: 1px solid var(--pr-surface);
-  border-radius: 50%;
-  background: var(--pr-fg);
-}
-.cell-graph-annotations [data-selected] .cell-graph-pin,
-.cell-graph-pin-active {
-  width: 10px;
-  height: 10px;
-  background: var(--pr-accent);
-}
-.cell-graph-pin-active {
-  box-shadow: 0 0 0 2px var(--pr-surface), 0 0 0 4px var(--pr-focus);
-}
-.cell-graph-caption {
-  position: absolute;
-  display: grid;
-  align-content: center;
-  min-width: 0;
-  padding: 3px 7px;
-  border: 1px solid var(--pr-line-strong);
-  border-radius: 6px;
-  background: var(--pr-surface);
-  color: var(--pr-fg);
-  font-size: 13px;
-  line-height: 16px;
-}
-.cell-graph-caption > * {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cell-graph-caption span {
-  color: var(--pr-fg-muted);
-  font-size: 12px;
-}
-.cell-graph-annotations [data-selected] .cell-graph-caption,
-.cell-graph-inspection {
-  border-color: var(--pr-accent);
-}
-.cell-graph-inspection {
-  gap: 2px;
-  padding: 6px 9px;
-  overflow: hidden;
-}
-.cell-graph-inspection > * {
-  white-space: normal;
+.cell-graph[data-compact] :is(.cell-graph-node, .cell-graph-plate):not(.is-selected) { border-color: var(--pr-field-edge); }
+.cell-graph[data-compact] .is-selected { outline-width: calc(1.5 * var(--cell-graph-pixel, 1px)); }
+.cell-graph[data-compact] :is(.cell-graph-node, .cell-graph-plate) > strong {
+  margin: 0;
+  font-size: calc(13.5 * var(--cell-graph-pixel, 1px));
+  line-height: 1.14;
+  -webkit-line-clamp: 3;
+  word-break: normal;
   overflow-wrap: anywhere;
+}
+.cell-graph[data-compact] .cell-node-meta {
+  gap: calc(3 * var(--cell-graph-pixel, 1px));
+  font-size: calc(11 * var(--cell-graph-pixel, 1px));
+  line-height: 1.08;
+  color: var(--pr-fg-muted);
+}
+.cell-graph[data-compact] .cell-node-meta .cell-status-dot {
+  width: calc(5 * var(--cell-graph-pixel, 1px));
+  height: calc(5 * var(--cell-graph-pixel, 1px));
+}
+.cell-graph[data-compact] .cell-graph-plate > span { display: none; }
+.cell-graph[data-compact] .cell-graph-plate > strong { white-space: nowrap; }
+.cell-map-strip {
+  display: flex;
+  align-items: center;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--pr-line-strong);
+  color: var(--pr-fg);
+  background: var(--pr-reading);
+}
+.cell-map-strip .react-flow__minimap {
+  position: relative;
+  inset: auto;
+  margin: 0;
+  flex: none;
+  overflow: hidden;
+  border-radius: 6px;
+  outline: 1px solid var(--pr-line-strong);
+  background: var(--pr-surface);
+  cursor: crosshair;
+}
+.cell-map-strip > div:last-child { flex: 1 1 12rem; }
+.cell-map-strip strong { font-size: 13px; }
+.cell-map-strip p { font-size: 12px; color: var(--pr-fg-muted); }
+.cell-graph:focus-visible { outline: 2px solid var(--pr-focus); outline-offset: -2px; }
+@media (forced-colors: active) {
+  .cell-graph .react-flow__edge-path { stroke: CanvasText; }
+  .cell-graph .react-flow__edge.is-adjacent .react-flow__edge-path { stroke: Highlight; }
 }
 .cell-graph .react-flow__node:focus-visible {
   outline: 2px solid var(--pr-accent);

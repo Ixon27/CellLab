@@ -1,4 +1,4 @@
-import dagre from '@dagrejs/dagre';
+import { lineagePositions, NODE_SIZE } from './lineage-layout';
 import { Handle, Position, ReactFlowProvider } from '@xyflow/react';
 import type { Edge, Node, NodeProps } from '@xyflow/react';
 import { FlaskConical, TestTube, X } from 'lucide-react';
@@ -10,35 +10,38 @@ import { inputCls, primaryBtnCls, smallBtnCls } from '../components/Dialog';
 import { LoadError } from '../components/Workbench';
 import { requestEditTransition } from '../state/edit-transition';
 import { useApiResource } from '../state/useApiResource';
-import { LineageGraphPanel, type LineageNodeCaption } from './LineageGraphPanel';
+import { LineageGraphPanel } from './LineageGraphPanel';
 import { CULTURE_STATUS_LABELS, NodeDrawer } from './NodeDrawer';
 import { ReceiveCultureDialog, ReceiveLotDialog, ThawDialog } from './dialogs/CultureDialogs';
 import { JournalNote } from './JournalNote';
 import { logLabels, OperationLogDialog, RecordActions, type LineageWorkspace } from './RecordActions';
 import { recordDateParts, RecordBadge } from './record-display';
-import { lineageLandmarkIds } from './lineage-viewport';
 import { StockInventory } from './StockInventory';
 import './lineage-workspace.css';
 
-type StockNode = Node<{ work: LineageNode; caption: LineageNodeCaption; detail: string | null; plates: number; expanded: boolean; onToggle(): void }, 'lineage'>;
-type PlateNode = Node<{ cultureId: string; no: number; status: PlateStatus; caption: LineageNodeCaption }, 'plate'>;
+type StockNode = Node<{ work: LineageNode; statusLabel: string; detail: string | null; plates: number; expanded: boolean; onToggle(): void }, 'lineage'>;
+type PlateNode = Node<{ cultureId: string; no: number; status: PlateStatus; name: string }, 'plate'>;
 type FlowNode = StockNode | PlateNode;
 /** An edge carries the record of the operation that drew it, so clicking it opens that record. */
 type FlowEdge = Edge<{ logId: string | null }>;
-const NODE_SIZE = { lineage: { width: 232, height: 104 }, plate: { width: 144, height: 44 } } as const;
+const edgeLabelPadding: [number, number] = [2, 2];
 const emptyGraph: LineageGraph = { nodes: [], edges: [] };
 const emptyLogs: CellLineLogDto[] = [];
 const journalLogTypes = Object.entries({ thaw: '해동', ...logLabels });
 function StockCard({ data, selected }: NodeProps<StockNode>) {
   const n = data.work;
+  // An underscore is not a Unicode line-break opportunity. Preserve the actual label, but let its parts wrap.
+  const title = useMemo(() => n.label.includes('_') ? n.label.split('_').map((part, i) => (
+    <Fragment key={i}>{i > 0 && <>_<wbr /></>}{part}</Fragment>
+  )) : n.label, [n.label]);
   return (
     <div className={`cell-graph-node ${selected ? 'is-selected' : ''}`}>
       <Handle type="target" position={Position.Left} />
-      <strong title={data.caption.name}>{data.caption.name}</strong>
+      <strong title={n.label}>{title}</strong>
       <div className="cell-node-meta">
         {n.kind === 'lot' ? <TestTube size={12} aria-hidden /> : <FlaskConical size={12} aria-hidden />}
         <span aria-hidden className={`cell-status-dot status-${n.status}`} />
-        <span className="cell-node-status" title={data.caption.status}>{data.caption.status}</span>
+        <span className="cell-node-status" title={data.statusLabel}>{data.statusLabel}</span>
         {!!n.protocolChangedRecords && (
           <span className="cell-node-sop" title={`프로토콜 단계를 바꿔 수행한 기록 ${n.protocolChangedRecords}건`}>
             SOP 변경 {n.protocolChangedRecords}
@@ -69,8 +72,8 @@ function PlateCard({ data, selected }: NodeProps<PlateNode>) {
   return (
     <div className={`cell-graph-plate status-${data.status} ${selected ? 'is-selected' : ''}`}>
       <Handle type="target" position={Position.Left} />
-      <strong>{data.caption.shortName}</strong>
-      <span>{data.caption.status}</span>
+      <strong title={data.name}>plate {data.no}</strong>
+      <span>{PLATE_STATUS_LABELS[data.status]}</span>
       <Handle type="source" position={Position.Right} />
     </div>
   );
@@ -202,7 +205,6 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
     });
   };
   const visible = useMemo(() => graph.nodes.filter((n) => !hideEnded || n.kind === 'lot' || n.status === 'active'), [graph, hideEnded]);
-  const landmarkIds = useMemo(() => lineageLandmarkIds(visible.map((node) => node.id), graph.edges), [visible, graph.edges]);
   const multiPlate = useMemo(
     () => new Map(cultures.filter((c) => c.plates.length > 1).map((c) => [c.id, c.plates])),
     [cultures],
@@ -224,21 +226,8 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
     [...flowEdges.map((f) => [f.source, f.edge.target]), ...plateLinks],
   ]), [visible, plateNodes, flowEdges, plateLinks]);
   const positions = useMemo(() => {
-    const g = new dagre.graphlib.Graph();
-    g.setGraph({ rankdir: 'LR', nodesep: 24, ranksep: 80, edgesep: 16 });
-    g.setDefaultEdgeLabel(() => ({}));
-    const [ids, links] = JSON.parse(topology) as [[string, keyof typeof NODE_SIZE][], [string, string][]];
-    const included = new Set(ids.map(([id]) => id));
-    // dagre writes x/y into the label object, so each node needs its own copy.
-    for (const [id, type] of ids) g.setNode(id, { ...NODE_SIZE[type] });
-    for (const [source, target] of links) if (included.has(source) && included.has(target)) g.setEdge(source, target);
-    dagre.layout(g);
-    return new Map(
-      ids.map(([id, type]) => {
-        const p = g.node(id) as { x: number; y: number };
-        return [id, { x: p.x - NODE_SIZE[type].width / 2, y: p.y - NODE_SIZE[type].height / 2 }];
-      }),
-    );
+    const [ids, links] = JSON.parse(topology) as Parameters<typeof lineagePositions>;
+    return lineagePositions(ids, links);
   }, [topology]);
   const toggle = useCallback(
     (id: string) =>
@@ -273,7 +262,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
           position: positions.get(work.id)!,
           data: {
             work,
-            caption: { name: work.label, status },
+            statusLabel: status,
             detail,
             plates: multiPlate.get(work.id)?.length ?? 1,
             expanded: expanded.has(work.id),
@@ -292,7 +281,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
           ariaLabel: `${name} · ${status}`,
           selected: p.id === selectedCanvasId,
           position: positions.get(p.id)!,
-          data: { cultureId: p.cultureId, no: p.plate.no, status: p.plate.status, caption: { name, shortName, status } },
+          data: { cultureId: p.cultureId, no: p.plate.no, status: p.plate.status, name },
         };
       }),
     ],
@@ -310,6 +299,7 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
             target: e.target,
             type: 'smoothstep',
             label: e.protocolChanges ? `${name} · 변경 ${e.protocolChanges}` : name,
+            labelBgPadding: edgeLabelPadding,
             ariaLabel: e.logId ? `${name} 기록 열기` : name,
             focusable: Boolean(e.logId),
             ariaRole: e.logId ? 'button' : undefined,
@@ -389,7 +379,6 @@ function LineageInner({ detail, focusNodeId, focusPlateNo, stockHeadingId, onSel
           nodeTypes={nodeTypes}
           id={graphId}
           headingId={graphHeadingId}
-          landmarkIds={landmarkIds}
           hiddenSelection={hiddenSelection ? selectedLabel : undefined}
           emptyMessage={graphData && !nodes.length
             ? graph.nodes.length ? '표시할 배양이 없습니다. 종료된 배양 숨기기를 해제하세요.' : 'stock 또는 배양을 입고하여 계보를 시작하세요.'
